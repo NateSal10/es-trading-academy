@@ -5,6 +5,7 @@ import useDesk from '../../store/desk'
 import { useQuotes } from '../../lib/feed/useQuotes'
 import { parseSymbol, shortSymbol, symbolName } from '../../lib/instruments'
 import { price, signed, tone } from '../../lib/format'
+import { catchFocus } from '../../lib/hooks'
 import Popover from '../ui/Popover'
 
 const SUGGESTED = ['SPY', 'QQQ', 'AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META']
@@ -66,7 +67,7 @@ function Panel({ symbol, close }) {
                 {q && <span className="watch-price num"><b>{price(q.price)}</b><small className={tone(q.changePct)}>{q.sim ? 'Simulated' : q.changePct == null ? '' : `${signed(q.changePct)}%`}</small></span>}
                 {q === null && <small className="quiet">No price</small>}
               </button>
-              <button type="button" className="icon-btn" aria-label={`Remove ${shortSymbol(s)}`} onClick={() => removeFromWatchlist(s)}><X size={15} /></button>
+              <button type="button" className="icon-btn" aria-label={`Remove ${shortSymbol(s)}`} onClick={() => { removeFromWatchlist(s); catchFocus(() => document.getElementById('symbol-search')) }}><X size={15} /></button>
             </li>
           )
         })}
@@ -74,7 +75,7 @@ function Panel({ symbol, close }) {
       {suggestions.length > 0 && (
         <div className="suggestions">
           <span className="small quiet">Add</span>
-          {suggestions.map((s) => <button key={s} type="button" className="btn btn-small" onClick={() => addToWatchlist(s)}>{s}</button>)}
+          {suggestions.map((s) => <button key={s} type="button" className="btn btn-small" onClick={() => { addToWatchlist(s); catchFocus(() => document.querySelector('.suggestions button') ?? document.getElementById('symbol-search')) }}>{s}</button>)}
         </div>
       )}
     </>

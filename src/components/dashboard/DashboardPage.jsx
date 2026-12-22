@@ -123,7 +123,7 @@ function Stats({ summary: s }) {
       <h2>Record</h2>
       <dl className="record-lead num">
         <div><dt>Won</dt><dd>{percent(s.winRate)}</dd><dd className="small quiet">{s.wins} won, {s.losses} lost{s.breakeven ? `, ${s.breakeven} even` : ''}</dd></div>
-        <div><dt>Profit factor</dt><dd>{s.profitFactor === Infinity ? 'No losses' : money(s.profitFactor, { cents: true })}</dd><dd className="small quiet">won for each $1 lost</dd></div>
+        <div><dt>Profit factor</dt><dd>{s.profitFactor === Infinity ? 'No losses' : money(s.profitFactor, { cents: true })}</dd>{s.profitFactor !== Infinity && <dd className="small quiet">won for each $1 lost</dd>}</div>
         <div><dt>Average result</dt><dd>{rMultiple(s.averageR)}</dd><dd className="small quiet">where 1R is what you risked</dd></div>
       </dl>
       <dl className="record-rows num">

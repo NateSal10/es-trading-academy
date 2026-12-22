@@ -70,7 +70,8 @@ Based on a pit trader's cards: blue means buy, long or profit; red means sell, s
 - Tokens are at the top of `src/styles/base.css` with light and dark values. Don't write colours in components.
 - One typeface, Archivo, using its width axis. Use the `num` class wherever figures line up.
 - Sentence case, plain words, no all-caps labels, and messages that say what to do next.
-- Must work at 360px wide, by keyboard, and with reduced motion.
+- Must work at 360px wide, at twice the text size, by keyboard, and with reduced motion.
+- When a button removes itself, send focus somewhere sensible with `catchFocus`.
 
 ## Prop account rules (Alpha Futures Zero 50K)
 

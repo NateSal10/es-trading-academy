@@ -24,7 +24,8 @@ export function NumberField({ label, value, onChange, step = 1, min, max, unit, 
     onChange(next)
     onCommit?.(next)
   }
-  const wrong = !!(invalid || error)
+  const outside = !disabled && value != null && !(value >= (min ?? -Infinity) && value <= (max ?? Infinity))
+  const wrong = !!(invalid || error || outside)
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>

@@ -1,3 +1,5 @@
+import { price } from '../format'
+
 /**
  * A drawing layer for lightweight-charts. `paint(ctx, size, scale, data)` runs whenever the chart
  * redraws. Uses media coordinates, so one unit is one CSS pixel.
@@ -51,7 +53,11 @@ export class Layer {
 const FONT = "500 11px 'Archivo Variable', sans-serif"
 
 /** Shaded areas and levels behind the candles: { bands, boxes, levels, colors }. */
-export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes = [], levels = [], colors }) {
+export const paintZones = (...args) => zones(false, ...args)
+/** Their names, which go in front so candles and lines don't run through them. */
+export const paintZoneLabels = (...args) => zones(true, ...args)
+
+function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [], levels = [], colors }) {
   ctx.font = FONT
   ctx.textBaseline = 'top'
 
@@ -61,6 +67,10 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     const right = left + ctx.measureText(text).width
     if (top < 26 || taken.some((t) => left < t.right + 4 && right + 4 > t.left && top < t.top + 13 && top + 13 > t.top)) return
     taken.push({ left, right, top })
+    ctx.globalAlpha = 0.85
+    ctx.fillStyle = colors.surface
+    ctx.fillRect(left - 3, top - 2, right - left + 6, 14)
+    ctx.globalAlpha = 1
     ctx.fillStyle = colors.ink2
     ctx.fillText(text, left, top)
   }
@@ -69,7 +79,7 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     const left = Math.max(0, x(b.start))
     const right = Math.min(width, x(b.end))
     if (right <= left) continue
-    if (b.strip) {
+    if (naming) { /* only the name, below */ } else if (b.strip) {
       ctx.fillStyle = colors.yellow
       ctx.globalAlpha = 0.5
       ctx.fillRect(left, height - 5, right - left, 5)
@@ -81,7 +91,7 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     ctx.globalAlpha = 1
     const row = b.strip ? height - 20 : height - 36
     const w = ctx.measureText(b.label).width
-    if (right - left > w + 10) write(b.label, left + 5, row)
+    if (naming && right - left > w + 10) write(b.label, left + 5, row)
   }
 
   const boxLabels = []
@@ -94,15 +104,16 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     if (right <= left) continue
     const color = b.side ? (b.side === 'up' ? colors.blue : colors.red) : colors.yellow
     const h = Math.max(1, bottom - top)
-    ctx.fillStyle = color
-    ctx.globalAlpha = 0.13
-    ctx.fillRect(left, top, right - left, h)
-    ctx.globalAlpha = b.outline ? 0.9 : 0
-    ctx.strokeStyle = color
-    ctx.lineWidth = 1
-    if (b.outline) ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(right - left), Math.round(h))
-    ctx.globalAlpha = 1
-    if (b.label && (b.outline || h > 13) && right - left > ctx.measureText(b.label).width + 8) {
+    if (!naming) {
+      ctx.fillStyle = color
+      ctx.globalAlpha = 0.13
+      ctx.fillRect(left, top, right - left, h)
+      ctx.globalAlpha = 0.9
+      ctx.strokeStyle = color
+      ctx.lineWidth = 1
+      if (b.outline) ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(right - left), Math.round(h))
+      ctx.globalAlpha = 1
+    } else if (b.label && (b.outline || h > 13) && right - left > ctx.measureText(b.label).width + 8) {
       boxLabels.unshift(b.outline ? [b.label, Math.max(4, left + 2), top - 14] : [b.label, Math.max(4, left + 5), top + 3])
     }
   }
@@ -113,19 +124,39 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     const left = Math.max(0, x(l.start))
     const right = l.end == null ? width : Math.min(width, x(l.end))
     if (right <= left) continue
-    ctx.strokeStyle = l.side ? (l.side === 'up' ? colors.blue : colors.red) : colors.ink2
-    ctx.lineWidth = 1
-    ctx.setLineDash([2, 3])
-    ctx.beginPath()
-    ctx.moveTo(left, Math.round(at) + 0.5)
-    ctx.lineTo(right, Math.round(at) + 0.5)
-    ctx.stroke()
-    ctx.setLineDash([])
-    if (l.label && right - left > ctx.measureText(l.label).width + 8) {
+    if (!naming) {
+      ctx.strokeStyle = l.side ? (l.side === 'up' ? colors.blue : colors.red) : colors.ink2
+      ctx.lineWidth = 1
+      ctx.setLineDash([2, 3])
+      ctx.beginPath()
+      ctx.moveTo(left, Math.round(at) + 0.5)
+      ctx.lineTo(right, Math.round(at) + 0.5)
+      ctx.stroke()
+      ctx.setLineDash([])
+    } else if (l.label && right - left > ctx.measureText(l.label).width + 8) {
       write(l.label, left + 5, at + 3)
     }
   }
   boxLabels.forEach((label) => write(...label)) // newest first
+}
+
+/** Order lines that are off the scale, named at the edge they lie beyond: { lines, colors }. */
+export function paintEdges(ctx, { width, height }, { y }, { lines, colors }) {
+  ctx.font = FONT
+  ctx.textBaseline = 'middle'
+  const stacked = { up: 0, down: 0 }
+  for (const l of lines) {
+    const at = y(l.price)
+    if (at == null || (at >= 0 && at <= height)) continue
+    const way = at < 0 ? 'up' : 'down'
+    const text = `${l.label} at ${price(l.price)}, ${way === 'up' ? 'above' : 'below'}`
+    const w = ctx.measureText(text).width + 12
+    const top = way === 'up' ? 4 + 21 * stacked.up++ : height - 22 - 21 * stacked.down++
+    ctx.fillStyle = { up: colors.blue, down: colors.red, ink: colors.ink }[l.tone]
+    ctx.fillRect(width - w, top, w, 18)
+    ctx.fillStyle = colors.surface
+    ctx.fillText(text, width - w + 6, top + 9.5)
+  }
 }
 
 /** The person's own lines and boxes, on top of the candles: { drawings, preview, selected, colors }. */

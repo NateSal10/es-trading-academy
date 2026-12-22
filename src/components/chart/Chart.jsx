@@ -12,7 +12,7 @@ import { etOffset, formatET } from '../../lib/time'
 import { token, useTheme } from '../../lib/theme'
 import { price as formatPrice, signed } from '../../lib/format'
 import { Timeline } from '../../lib/chart/timeline'
-import { dragDrawing, hitDrawing, Layer, paintDrawings, paintZones } from '../../lib/chart/layer'
+import { dragDrawing, hitDrawing, Layer, paintDrawings, paintEdges, paintZoneLabels, paintZones } from '../../lib/chart/layer'
 
 const GRAB = 7
 const wall = (time) => time + etOffset(time)
@@ -66,12 +66,16 @@ export default function Chart({
     })
     const series = chart.addSeries(CandlestickSeries, { borderVisible: true })
     const zoneLayer = new Layer(paintZones, 'bottom')
+    const labelLayer = new Layer(paintZoneLabels, 'top')
     const drawingLayer = new Layer(paintDrawings, 'top')
+    const edgeLayer = new Layer(paintEdges, 'top')
     series.attachPrimitive(zoneLayer)
+    series.attachPrimitive(labelLayer)
     series.attachPrimitive(drawingLayer)
-    const marks = createSeriesMarkers(series, [])
+    series.attachPrimitive(edgeLayer)
+    const marks = createSeriesMarkers(series, [], { zOrder: 'aboveSeries' })
     chart.subscribeCrosshairMove((p) => setHover(p.time == null || !p.point ? null : p.time))
-    setApi({ chart, series, zoneLayer, drawingLayer, marks, node, extra: new Map(), priceLines: new Map() })
+    setApi({ chart, series, edgeLayer, labelLayer, zoneLayer, drawingLayer, marks, node, extra: new Map(), priceLines: new Map() })
     return () => {
       setApi(null)
       chart.remove()
@@ -173,7 +177,11 @@ export default function Chart({
   }, [api, studies, candles, theme])
 
   // ── Zones, drawings, markers ─────────────────────────────────────────────
-  useEffect(() => { api?.zoneLayer.set({ ...zones, colors: readColors() }, timeline) }, [api, zones, timeline, theme])
+  useEffect(() => {
+    const data = { ...zones, colors: readColors() }
+    api?.zoneLayer.set(data, timeline)
+    api?.labelLayer.set(data, timeline)
+  }, [api, zones, timeline, theme])
 
   useEffect(() => {
     if (!api) return
@@ -221,6 +229,7 @@ export default function Chart({
       if (existing) existing.applyOptions(options)
       else api.priceLines.set(l.id, api.series.createPriceLine(options))
     }
+    api.edgeLayer.set({ lines, colors: c })
   }, [api, lines, theme])
 
   // Keep the order's lines in view, unless one is so far off that the candles would be squashed.
@@ -406,7 +415,7 @@ export default function Chart({
       <div ref={mount} className="chart-canvas" role="img" aria-label={bar ? `${label}. Last price ${formatPrice(candles.at(-1).close)}` : label} />
       {bar && (
         <div className="chart-readout num" aria-hidden="true">
-          <span>{formatET(bar.time, seconds < 86400 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+          <span className="wide-only">{formatET(bar.time, seconds < 86400 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' })}</span>
           <span className="wide-only">O {formatPrice(bar.open)}</span><span className="wide-only">H {formatPrice(bar.high)}</span><span className="wide-only">L {formatPrice(bar.low)}</span><span>C {formatPrice(bar.close)}</span>
           {change != null && <span className={change >= 0 ? 'up' : 'down'}>{signed(change)}</span>}
           {studies.filter((s) => s.kind !== 'volume' && s.values[index] != null).map((s) => (

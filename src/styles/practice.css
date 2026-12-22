@@ -9,6 +9,8 @@
 .timeframes button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .timeframes button[aria-checked='true'] { background: var(--yellow); color: #1b2430; box-shadow: inset 0 -2px #1b2430; }
 .tools { display: flex; gap: 2px; }
+.draw-panel .tools { display: grid; }
+.draw-panel .menu-item[aria-pressed='true'] { background: var(--yellow); color: #1b2430; }
 .tag { border: 0; min-height: 30px; font-size: 0.8125rem; padding: 4px 9px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); border-radius: 3px; font-weight: 550; }
 
 .symbol-panel { width: 340px; }
@@ -55,6 +57,7 @@
 .replay-speed .select { width: 72px; }
 .replay-jumps .select { width: 142px; }
 .replay-time { min-width: 156px; font-weight: 600; font-size: 0.875rem; }
+.replay-nav { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
 .replay-exit { margin-left: auto; }
 .replay-scrub { flex: 1 1 160px; min-width: 120px; appearance: none; height: 24px; margin: 0; background: none; cursor: pointer; }
 .replay-scrub::-webkit-slider-runnable-track { height: 6px; border-radius: 1px; background: linear-gradient(to right, var(--ink) var(--done), var(--rule-strong) var(--done)); }
@@ -89,7 +92,7 @@
 .card-flip button:hover { text-decoration: underline; text-underline-offset: 4px; }
 .card-flip button[aria-checked='true'] { font-weight: 750; text-decoration: none; box-shadow: inset 0 -3px var(--on-color); border-radius: 0; }
 .card-flip button:focus-visible { outline-color: var(--on-color); outline-offset: -2px; }
-.card-body { display: grid; gap: 12px; padding: 14px; }
+.card-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px; }
 .card .number, .card .segmented, .card .btn:not(.card-send), .card .check input { border-color: var(--card-line); }
 .card .number:focus-within { border-color: var(--ink); outline-color: var(--ink); }
 .card .number[data-invalid='true'] { border-color: var(--red); }
@@ -103,7 +106,7 @@
 .card .check input:checked { background: var(--card); border-color: var(--card); }
 .card .check input:checked::after { border-color: var(--on-color); }
 .card-hint { margin-top: -5px; }
-.card-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; }
 .card-pair > * { min-width: 0; }
 .card-line { padding-top: 11px; border-top: 1px solid var(--card-rule); font-weight: 600; }
 .card .card-send { background: var(--card); border-color: var(--card); color: var(--on-color); font-weight: 650; }
@@ -131,6 +134,10 @@
   .chart-column { height: auto; min-height: 0; position: static; }
   .chart-column .chart { flex: none; height: min(56dvh, 480px); }
   .side-panel { border-left: 0; border-top: 1px solid var(--rule); }
+  .toolbar { position: relative; }
+  .toolbar .popover-host { position: static; }
+  .toolbar .popover { left: 14px; right: auto; top: calc(100% + 4px); }
+  .toolbar .popover[data-align='end'] { left: auto; right: 14px; }
 }
 @media (max-width: 47.5em) {
   /* What's left of the screen after the header, toolbar, Buy and Sell buttons and the tab bar. */
@@ -140,16 +147,15 @@
   .card, .result { scroll-margin-block: calc(var(--header) + 8px); }
   .toolbar { gap: 4px 8px; padding: 5px 12px; }
   .symbol-button .num { display: none; } /* the price is on the Buy and Sell buttons */
-  .timeframes { order: 5; width: 100%; }
-  .timeframes button { flex: 1; min-width: 0; }
-  .toolbar, .replay { position: relative; }
-  :is(.toolbar, .replay) .popover-host { position: static; }
-  :is(.toolbar, .replay) .popover { top: calc(100% + 4px); left: 12px; right: 12px; width: auto; max-width: none; max-height: calc(100dvh - 14rem); }
+  .timeframes { order: 5; width: 100%; flex-wrap: wrap; }
+  .timeframes button { flex: 1 0 auto; min-width: 0; }
+  .replay { position: relative; }
+  .replay .popover-host { position: static; }
+  .toolbar .popover, .toolbar .popover[data-align='end'], .replay .popover { top: calc(100% + 4px); left: 12px; right: 12px; width: auto; max-width: none; max-height: calc(100dvh - 14rem); }
   .replay .popover { top: auto; bottom: calc(100% + 6px); }
   /* The readout gets its own strip, so it never sits on the candles. */
-  .chart-canvas { top: 26px; }
-  .chart-readout { top: 4px; left: 12px; right: 12px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-  .tools { justify-content: space-between; }
+  .chart-canvas { top: 1.625rem; }
+  .chart-readout { top: 0.25rem; left: 12px; right: 12px; height: 1.25rem; overflow: hidden; white-space: nowrap; } /* what doesn't fit drops off whole */
   .replay { gap: 4px 8px; padding: 5px 12px 7px; }
   .replay-scrub { order: -1; flex-basis: 100%; }
   .replay-time { min-width: 0; font-size: 0.8125rem; }
@@ -158,6 +164,6 @@
 }
 @media (max-width: 25em) {
   .toolbar .btn .num, .toolbar .btn:not([data-start-replay]) svg { display: none; }
-  .replay-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .toolbar:has(.tag) .replay-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .symbol-button { gap: 4px; }
 }

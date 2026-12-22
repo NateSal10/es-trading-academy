@@ -235,7 +235,8 @@ test.describe('backtest', () => {
     await page.getByRole('radio', { name: 'All' }).click()
     await rows.first().click()
     await expect(page.getByRole('heading', { name: /ES, trade \d+/ })).toBeVisible()
-    await page.getByRole('button', { name: 'Show all trades' }).click()
+    await page.getByRole('button', { name: 'Show all trades' }).press('Enter')
+    await expect(page.getByLabel('Show candles as')).toBeFocused()
     const download = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Download CSV' }).click()
     expect((await download).suggestedFilename()).toBe('backtest-es-1m.csv')
@@ -249,6 +250,7 @@ test.describe('backtest', () => {
     await form.getByLabel('Period', { exact: true }).fill('')
     await expect(form.getByRole('alert').first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'Run backtest' })).toBeDisabled()
+    await expect(form).toContainText('Rule 1 needs fixing first.')
     await desk.fill(form, 'Period', 50)
     await page.getByRole('link', { name: 'Practice' }).click()
     await page.getByRole('link', { name: 'Backtest' }).click()
@@ -274,3 +276,19 @@ for (const width of [360, 768, 1024]) {
     expect(inside.x + inside.width).toBeLessThanOrEqual(width)
   })
 }
+
+test('nothing scrolls sideways on a phone with text at twice the size', async ({ desk, db, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const chrome = await page.context().newCDPSession(page)
+  await chrome.send('Page.enable')
+  await chrome.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } })
+  save(db, Array.from({ length: 6 }, (_, i) => trade(i, i % 3 ? 400 : -300, `2026-12-${String(1 + i).padStart(2, '0')}T15:00:00Z`)))
+  for (const tab of ['dashboard', 'practice', 'backtest']) {
+    await desk.open(tab)
+    await page.waitForTimeout(400)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), tab).toBeLessThanOrEqual(390)
+  }
+  await desk.open()
+  await desk.order({ contracts: 2 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth), 'with a position on').toBeLessThanOrEqual(390)
+})

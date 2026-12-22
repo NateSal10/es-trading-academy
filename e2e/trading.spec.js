@@ -345,3 +345,23 @@ for (const d of [1, -1]) {
     await expect(page.getByTestId('result-pnl')).toHaveText('−$500')
   })
 }
+
+for (const { side, entry } of [{ side: 'Buy', entry: 6005 }, { side: 'Sell', entry: 5995 }]) {
+  test(`${side}: a limit the market already meets says it fills now, and does`, async ({ desk, page }) => {
+    await page.locator(`.ticket-start .${side.toLowerCase()}`).click()
+    await desk.ticket.getByRole('radio', { name: 'Limit', exact: true }).click()
+    await desk.fill(desk.ticket, 'Limit price', entry)
+    await expect(desk.ticket).toContainText('fills right away at about 6,000.00')
+    await expect(desk.ticket.locator('.card-send')).toContainText('now, near 6,000.00')
+    await desk.ticket.locator('.card-send').click()
+    await expect(desk.position).toContainText('In at 6,000.00')
+  })
+}
+
+test('moving the stop to entry keeps the keyboard on the position', async ({ desk, market, page }) => {
+  await desk.order({ stop: 10, target: 20 })
+  await market.tick(6005)
+  await page.getByRole('button', { name: 'Move stop to entry' }).press('Enter')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,000.00')
+  await expect(desk.position).toBeFocused()
+})

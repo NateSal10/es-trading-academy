@@ -93,7 +93,7 @@ export default function ReplayBar({ replay, seconds }) {
         onChange={(e) => seekReplay(Number(e.target.value))}
       />
       <output className="replay-time num" aria-live={playing ? 'off' : undefined}>{waiting ? 'Loading…' : atEnd ? 'End of data' : clockLabel(candles[index - 1], seconds)}</output>
-      {seconds < 86400 && (phone ? <Popover label="Jump to" button={<>Jump to<ChevronDown size={14} /></>} align="end" panelClass="jump-panel">{jumps}</Popover> : jumps)}
+      {seconds < 86400 && (phone ? <Popover label="Jump to" button={<>Jump to<ChevronDown size={14} /></>} align="end" panelClass="jump-panel">{jumps}</Popover> : <div className="replay-nav">{jumps}</div>)}
       <button type="button" className="btn btn-small replay-exit" aria-label="Leave replay" onClick={leave}>{phone ? 'Leave' : 'Leave replay'}</button>
       {leaving && (
         <Confirm title="Leave replay?" action="Leave without saving" onConfirm={exit} onClose={() => setLeaving(false)}>

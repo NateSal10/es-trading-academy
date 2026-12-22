@@ -13,28 +13,21 @@ export default function AccountRail({ summary }) {
   const at = (v) => ((v - lowest + pad) / (highest - lowest + pad * 2)) * 100
   const px = (a, b) => (Math.abs(at(a) - at(b)) / 100) * width
 
-  const gap = 125 // room a label needs
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+  const gap = 125 * rem // room a label needs
   const showTarget = targetOn && px(limits.target, limits.floor) > gap
   const showStart = account.startingBalance > limits.floor && px(account.startingBalance, limits.floor) > gap && !(showTarget && px(account.startingBalance, limits.target) < gap)
-  // Centre each label on its mark, but never past the ends. Widths are close estimates.
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
-  const big = (width < 600 ? 18 : 22) * rem
+  // Leave the peak's label out when it would run into the balance. Widths here are close estimates.
   const now = money(balance)
-  const place = (v, text, per = 7.6 * rem) => {
-    const size = text.length * per
-    return { left: Math.max(0, Math.min(width - size, (at(v) / 100) * width - size / 2)) }
-  }
   const peakText = `Peak ${money(peak)}`
-  const showPeak = peak > balance && place(peak, peakText).left > place(balance, now, big).left + now.length * big + 14
-  const floorText = `Floor ${money(limits.floor)}`
-  const startText = `Start ${money(account.startingBalance)}`
-  const targetText = `Target ${money(limits.target)}`
+  const showPeak = peak > balance && px(peak, balance) > (now.length * (width < 600 ? 9 : 11) + peakText.length * 3.8 + 14) * rem
+  const pin = (v) => ({ at: (at(v) / 100) * width, width })
 
   return (
     <div className="rail" ref={ref}>
       <div className="rail-labels num">
-        <span className="rail-now" style={place(balance, now, big)}>{now}</span>
-        {showPeak && <span style={place(peak, peakText)}>{peakText}</span>}
+        <Pinned className="rail-now" {...pin(balance)}>{now}</Pinned>
+        {showPeak && <Pinned {...pin(peak)}>{peakText}</Pinned>}
       </div>
       <div className="rail-track">
         <span className="rail-cushion" data-low={limits.drawdownLeft < account.rules.maxDrawdown * 0.3} style={{ left: `${at(limits.floor)}%`, width: `${Math.max(0, at(balance) - at(limits.floor))}%` }} />
@@ -45,10 +38,16 @@ export default function AccountRail({ summary }) {
         <i className="rail-marker" style={{ left: `${at(balance)}%` }} />
       </div>
       <div className="rail-labels num">
-        <span style={place(limits.floor, floorText)}>{floorText}</span>
-        {showStart && <span style={place(account.startingBalance, startText)}>{startText}</span>}
-        {showTarget && <span style={place(limits.target, targetText)}>{targetText}</span>}
+        <Pinned {...pin(limits.floor)}>Floor {money(limits.floor)}</Pinned>
+        {showStart && <Pinned {...pin(account.startingBalance)}>Start {money(account.startingBalance)}</Pinned>}
+        {showTarget && <Pinned {...pin(limits.target)}>Target {money(limits.target)}</Pinned>}
       </div>
     </div>
   )
+}
+
+/** A label centred on its mark, but never past the ends of the rail. */
+function Pinned({ at, width, className, children }) {
+  const [ref, size] = useWidth()
+  return <span ref={ref} className={className} style={{ left: Math.max(0, Math.min(width - size, at - size / 2)) }}>{children}</span>
 }

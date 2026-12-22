@@ -9,7 +9,7 @@ import { FUTURES, shortSymbol } from '../../lib/instruments'
 import { checkRules, restoreRules, tidyPoints } from '../../lib/backtest/rules'
 import { runBacktest } from '../../lib/backtest/run'
 import { duration, money, percent, plural, price, rMultiple, signed, signedMoney, tone } from '../../lib/format'
-import { NARROW, reveal } from '../../lib/hooks'
+import { catchFocus, NARROW, reveal } from '../../lib/hooks'
 import { formatDay } from '../../lib/time'
 import Chart from '../chart/Chart'
 import LinePlot from '../ui/LinePlot'
@@ -35,6 +35,8 @@ export default function BacktestPage() {
   const retry = useRetry(rules.symbol, rules.timeframe)
   const problems = checkRules(rules, seconds)
   const loaded = feed.status === 'ready'
+  const wrong = rules.conditions.flatMap((c, i) => (problems.conditions[c.id] ? [i + 1] : []))
+  const broken = rules.conditions.length === 1 ? 'The rule above needs fixing first.' : `Rule ${wrong[0]} needs fixing first.`
 
   const change = (next) => {
     setRules(next)
@@ -62,7 +64,9 @@ export default function BacktestPage() {
         </section>
         <RuleBuilder rules={rules} problems={problems} onChange={change} />
         <div className="rules-run">
-          {problems.form && <p className="error" role="alert">{problems.form}</p>}
+          {problems.form
+            ? <p className="error" role="alert">{problems.form}</p>
+            : !problems.ok && <p className="error">{broken}</p>}
           <button className="btn btn-primary btn-wide" disabled={!problems.ok || !loaded}>{loaded || feed.status === 'error' ? 'Run backtest' : 'Loading prices…'}</button>
         </div>
       </form>
@@ -191,7 +195,7 @@ function Results({ result }) {
       <section className="block" ref={chart}>
         <div className="block-head">
           <h2>{shortSymbol(rules.symbol)}{selected ? `, trade ${selected}` : ''}</h2>
-          {selected && <button type="button" className="btn btn-small" onClick={() => setSelected(null)}>Show all trades</button>}
+          {selected && <button type="button" className="btn btn-small" onClick={() => { setSelected(null); catchFocus(() => document.querySelector('.view-as select')) }}>Show all trades</button>}
           <div className="view-as"><Select label="Show candles as" hideLabel value={view} onChange={setView} options={bigger.map((t) => ({ value: t, label: `${t} candles` }))} /></div>
         </div>
         <div className="backtest-chart"><Chart candles={shown} seconds={viewSeconds} viewKey={view} markers={markers} focus={focus} zones={zones} /></div>

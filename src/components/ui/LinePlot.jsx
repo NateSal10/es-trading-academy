@@ -43,6 +43,7 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
   if (floor) {
     floorPath = `M${X(x0).toFixed(1)} ${Y(floor[0]).toFixed(1)}`
     for (let i = 1; i < points.length; i++) floorPath += `H${X(points[i].x).toFixed(1)}V${Y(floor[i]).toFixed(1)}`
+    floorPath += `H${(X(x1) + 6).toFixed(1)}`
   }
   const room = floor && `${path}${points.slice(0, -1).map((p, i) => `V${Y(floor[i]).toFixed(1)}H${X(p.x).toFixed(1)}`).reverse().join('')}Z`
   // Written under the lowest step it spans, so it never sits on the line.
@@ -76,7 +77,8 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
             ? (
               <>
                 <pattern id={`${clip}h`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" x2="0" y1="0" y2="6" stroke="var(--room)" strokeWidth="3" /></pattern>
-                <path d={room} fill={`url(#${clip}h)`} />
+                <clipPath id={`${clip}f`}><path d={`${floorPath}V0H${left}Z`} /></clipPath>
+                <path d={room} fill={`url(#${clip}h)`} clipPath={`url(#${clip}f)`} />
                 <path d={floorPath} fill="none" stroke="var(--red)" strokeWidth="2" />
                 <text x={width - right} textAnchor="end" className="plot-label" y={Math.min(height - 2, floorLabel + 16)}>Floor {money(floor.at(-1))}</text>
               </>

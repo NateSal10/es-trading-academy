@@ -30,6 +30,8 @@ const TOOLS = [
   { id: 'line', label: 'Trend line', icon: Slash },
   { id: 'box', label: 'Box', icon: Square },
 ]
+const SNAP = { label: 'Snap to candle prices', icon: Magnet }
+const CLEAR = { label: 'Clear drawings', icon: Eraser }
 
 export default function PracticePage() {
   const desk = useDeskPrices()
@@ -89,6 +91,7 @@ export default function PracticePage() {
     const cleared = drawings
     useStore.getState().removeDrawings(cleared.map((d) => d.id))
     toast('Drawings cleared.', { action: { label: 'Undo', run: () => useStore.getState().restoreDrawings(cleared) } })
+    catchFocus(() => document.querySelector('.tools button'))
   }
 
   const beginReplay = () => {
@@ -99,11 +102,9 @@ export default function PracticePage() {
   const narrow = useMedia(NARROW)
   const tools = (close) => (
     <div className="tools" role="group" aria-label="Drawing">
-      {TOOLS.map((t) => (
-        <button key={t.id} type="button" className="icon-btn" aria-label={t.label} title={t.label} aria-pressed={drawTool === t.id} onClick={() => { setDrawTool(t.id); close?.() }}><t.icon size={17} /></button>
-      ))}
-      <button type="button" className="icon-btn" aria-label="Snap to candle prices" title="Snap to candle prices" aria-pressed={magnet} onClick={() => useStore.getState().toggleMagnet()}><Magnet size={17} /></button>
-      {drawings.length > 0 && <button type="button" className="icon-btn" aria-label="Clear drawings" title="Clear drawings" onClick={clearDrawings}><Eraser size={17} /></button>}
+      {TOOLS.map((t) => <Tool key={t.id} tool={t} named={!!close} pressed={drawTool === t.id} onClick={() => { setDrawTool(t.id); close?.() }} />)}
+      <Tool tool={SNAP} named={!!close} pressed={magnet} onClick={() => useStore.getState().toggleMagnet()} />
+      {drawings.length > 0 && <Tool tool={CLEAR} named={!!close} onClick={clearDrawings} />}
     </div>
   )
 
@@ -144,6 +145,13 @@ export default function PracticePage() {
       </div>
     </main>
   )
+}
+
+/** A drawing tool: an icon in the toolbar, or with its name beside it in a menu. */
+function Tool({ tool, named, pressed, onClick }) {
+  return named
+    ? <button type="button" className="menu-item" aria-pressed={pressed} onClick={onClick}><tool.icon size={17} />{tool.label}</button>
+    : <button type="button" className="icon-btn" aria-label={tool.label} title={tool.label} aria-pressed={pressed} onClick={onClick}><tool.icon size={17} /></button>
 }
 
 function ChartState({ feed, symbol, retry, replaying }) {

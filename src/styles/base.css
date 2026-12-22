@@ -101,7 +101,7 @@ table { border-collapse: collapse; width: 100%; }
 .btn-danger { background: var(--red); color: var(--on-color); border-color: var(--red); }
 .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 88%, var(--ink)); border-color: var(--red); }
 .btn-small { min-height: 30px; padding: 3px 10px; font-size: 0.8125rem; }
-.btn-wide { width: 100%; min-height: 44px; }
+.btn-wide { width: 100%; min-height: 44px; white-space: normal; }
 .link { border: 0; background: none; padding: 0; font-weight: 550; color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule-strong); }
 .link:hover { text-decoration-color: currentColor; }
 .icon-btn {
@@ -113,6 +113,8 @@ table { border-collapse: collapse; width: 100%; }
 
 /* Fields */
 .field { display: grid; gap: 5px; min-width: 0; align-content: start; }
+.field:has(input:disabled) { opacity: 0.55; }
+.field:has(input:disabled) button { opacity: 1; }
 .field > label, .field > .label, .label { font-size: 0.8125rem; color: var(--ink-2); }
 .input, .select {
   width: 100%; min-width: 0; min-height: 36px; padding: 0 10px;
@@ -187,6 +189,7 @@ body:has(.desk) .toast[data-fill] { position: absolute; width: 1px; height: 1px;
 body:has(.desk) .toast[data-fill] button { display: none; }
 body:has(.replay) .toasts { bottom: 112px; }
 .toast p { flex: 1; }
+.toast .link { min-height: 28px; }
 .toast .icon-btn { color: inherit; opacity: 0.75; }
 .toast .icon-btn:hover { color: inherit; opacity: 1; background: none; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
@@ -200,7 +203,7 @@ body:has(.replay) .toasts { bottom: 112px; }
 .table .c-act:last-child { text-align: right; }
 .table .c-act .icon-btn { margin-right: -8px; }
 .table .right { text-align: right; }
-.table th button { border: 0; background: none; padding: 7px 4px; margin: -7px -4px; min-height: 30px; color: inherit; font-weight: inherit; }
+.table th button { border: 0; background: none; padding: 7px 4px; margin: -7px -4px; min-width: 24px; min-height: 30px; color: inherit; font-weight: inherit; }
 .table th button:hover, .table th[aria-sort] button { color: var(--ink); }
 
 .side { display: inline-flex; align-items: baseline; gap: 7px; font-weight: 550; }
@@ -225,19 +228,21 @@ body:has(.replay) .toasts { bottom: 112px; }
 .plot-tip { position: absolute; pointer-events: none; z-index: 5; top: 0; background: var(--button); color: var(--button-ink); padding: 6px 10px; border-radius: 4px; font-size: 0.8125rem; white-space: nowrap; }
 
 @media (max-width: 47.5em) {
+  html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); } /* clear of the tab bar */
   .wide-only { display: none !important; }
 }
 @container (max-width: 47rem) {
   /* A trade per block: what it was and what it made, then the details underneath. */
   .stack, .stack tbody { display: block; }
   .stack thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .stack tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .stack tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 10px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
   .stack tbody td { order: 5; padding: 0; border: 0; font-size: 0.8125rem; color: var(--ink-2); }
   .stack tbody td[data-label]::before { content: attr(data-label) ' '; }
-  .stack tbody .c-name { order: 1; flex: 1 0 calc(100% - 180px); font-size: 0.9375rem; color: var(--ink); }
+  .stack tbody .c-name { order: 1; flex: 1 0 auto; font-size: 0.9375rem; color: var(--ink); }
   .stack tbody .c-main { order: 2; font-size: 0.9375rem; }
   .stack tbody .c-main.up { color: var(--blue-ink); }
   .stack tbody .c-main.down { color: var(--red-ink); }
+  .stack tbody .c-r { order: 1; }
   .stack tbody .c-act { order: 3; }
   .stack tbody tr::before { content: ''; order: 4; flex-basis: 100%; } /* details always start a new line */
   .stack tbody .c-none { display: none; }

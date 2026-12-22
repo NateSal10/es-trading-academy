@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { CONDITIONS, makeCondition, ownExits, tidyPoints } from '../../lib/backtest/rules'
 import { money } from '../../lib/format'
+import { catchFocus } from '../../lib/hooks'
 import { pointValue } from '../../lib/instruments'
 import { NumberField, Segmented, Select } from '../ui/fields'
 
@@ -70,14 +71,14 @@ export default function RuleBuilder({ rules, problems, onChange }) {
               )}
               <div className="rule-head">
                 <Select label="Rule" hideLabel value={c.type} onChange={(type) => set({ conditions: conditions.map((x) => (x.id === c.id ? { ...makeCondition(type), id: c.id, join: c.join } : x)) })} options={TYPES} />
-                <button type="button" className="icon-btn" aria-label={`Remove rule ${i + 1}`} disabled={conditions.length === 1} onClick={() => set({ conditions: conditions.filter((x) => x.id !== c.id) })}><X size={17} /></button>
+                <button type="button" className="icon-btn" aria-label={`Remove rule ${i + 1}`} disabled={conditions.length === 1} onClick={() => { set({ conditions: conditions.filter((x) => x.id !== c.id) }); catchFocus(() => document.querySelector('[data-add-rule]')) }}><X size={17} /></button>
               </div>
               <div className="rule-fields" data-type={c.type}><Fields c={c} set={(patch) => edit(c.id, patch)} /></div>
               {problems.conditions[c.id] ? <p className="error" role="alert">{problems.conditions[c.id]}</p> : NOTES[c.type] && <p className="hint">{NOTES[c.type]}</p>}
             </li>
           ))}
         </ol>
-        <button type="button" className="btn btn-small" onClick={() => set({ conditions: [...conditions, makeCondition(conditions.some((c) => c.type === 'time_window') ? 'vwap' : 'time_window')] })}>Add a rule</button>
+        <button type="button" className="btn btn-small" data-add-rule onClick={() => set({ conditions: [...conditions, makeCondition(conditions.some((c) => c.type === 'time_window') ? 'vwap' : 'time_window')] })}>Add a rule</button>
       </section>
 
       <section className="rule-section">
@@ -85,8 +86,8 @@ export default function RuleBuilder({ rules, problems, onChange }) {
         <Segmented label="Direction" value={direction} onChange={(d) => set({ direction: d })} options={pick(['LONG', 'Long'], ['SHORT', 'Short'], ['BOTH', 'Both'])} />
         {direction === 'BOTH' && <p className="hint">The rules above describe a long. Shorts use the mirror image, so “above” becomes “below”.</p>}
         <div className="rule-pair">
-          <NumberField label="Stop loss" value={rules.stop} onChange={(stop) => set({ stop })} onCommit={(n) => set({ stop: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={worth(rules.stop)} disabled={own} />
-          <NumberField label="Target" value={rules.target} onChange={(target) => set({ target })} onCommit={(n) => set({ target: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={worth(rules.target)} disabled={own} />
+          <NumberField label="Stop loss" value={rules.stop} onChange={(stop) => set({ stop })} onCommit={(n) => set({ stop: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={own ? 'Set by the rule' : worth(rules.stop)} disabled={own} />
+          <NumberField label="Target" value={rules.target} onChange={(target) => set({ target })} onCommit={(n) => set({ target: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={own ? 'Set by the rule' : worth(rules.target)} disabled={own} />
           <NumberField label="Contracts" value={rules.contracts} onChange={(contracts) => set({ contracts })} min={1} max={100} digits={0} />
           <NumberField label="Round-trip fee" value={rules.commission} onChange={(commission) => set({ commission })} step={0.5} min={0} unit="$" />
         </div>

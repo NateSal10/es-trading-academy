@@ -1,7 +1,7 @@
 .dashboard { display: grid; gap: 34px; }
 .dashboard > * { min-width: 0; }
 .overview { display: grid; gap: 22px; }
-.overview-actions { display: flex; gap: 8px; }
+.overview-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .big { font-size: 3rem; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
 .status { font-size: 1rem; }
 .status[data-alert] { padding: 11px 14px; background: var(--red-paper); border-radius: 4px; }
@@ -64,7 +64,7 @@ button.cell:hover { box-shadow: inset 0 0 0 2px var(--rule-strong); }
 @media (max-width: 60em) {
   .dash-grid { grid-template-columns: minmax(0, 1fr); }
   .record { padding-top: 0; }
-  .record-lead { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .record-lead { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); }
   .record-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
 }
 @media (max-width: 47.5em) {
@@ -77,7 +77,7 @@ button.cell:hover { box-shadow: inset 0 0 0 2px var(--rule-strong); }
   .calendar-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .cell-week, .calendar-day:nth-child(6) { display: none; }
   .cell { min-height: 62px; padding: 5px; gap: 0 4px; }
-  .cell b { font-size: 0.8125rem; }
+  .cell b { font-size: min(0.8125rem, 3.4vw); letter-spacing: -0.01em; }
   .cell small { display: none; }
   .cell-event { padding: 1px 3px; font-size: 0.6875rem; }
   .calendar-day { padding: 0 5px; }

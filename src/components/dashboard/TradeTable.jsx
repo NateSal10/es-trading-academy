@@ -37,7 +37,7 @@ export default function TradeTable({ trades }) {
                 <td className="c-time num quiet">{formatDateTime(Date.parse(t.date) / 1000)}</td>
                 <td className="c-name"><span className="side num" data-side={t.side}>{name}</span>{(t.mode === 'replay' || t.simulated) && <span className="small quiet"> {t.simulated ? 'simulated' : 'replay'}</span>}</td>
                 <td className={`c-main num right ${tone(t.pnl)}`}><b>{signedMoney(t.pnl)}</b></td>
-                <td className="num right">{rMultiple(t.r)}</td>
+                <td className="c-r num right">{rMultiple(t.r)}</td>
                 <td className="num right" data-label="In">{price(t.entry)}</td>
                 <td className="num right" data-label="Out">{price(t.exit)}</td>
                 <td>{REASON[t.reason] ?? '–'}</td>

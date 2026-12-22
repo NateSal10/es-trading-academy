@@ -58,6 +58,8 @@ export default function Ticket({ desk, summary }) {
   const risk = dollars(draft?.sl)
   const reward = dollars(draft?.tp)
   const left = summary.limits && !summary.limits.blown && !summary.limits.dailyHit ? summary.limits.dailyLeft : null
+  // A limit the market already meets doesn't wait.
+  const atOnce = type === 'limit' && draft && last != null && (draft.entry - last) * (long ? 1 : -1) >= 0
   const heavy = !problem && left != null && risk > left
 
   const set = (key) => (n) => { setRejected(null); setTicket({ [key]: n }) }
@@ -79,7 +81,7 @@ export default function Ticket({ desk, summary }) {
       </div>
       <div className="card-body">
         <Segmented label="Order type" value={type} options={TYPES} onChange={(t) => { setRejected(null); setType(t, last) }} />
-        <p className="small quiet card-hint">{ORDER_TYPES[type].hint}</p>
+        <p className="small quiet card-hint">{atOnce ? `The market is already at this price or better, so this fills right away at about ${price(last)}.` : ORDER_TYPES[type].hint}</p>
         {type === 'stop_limit' && <NumberField label="Trigger price" asPrice value={ticket.trigger} onChange={set('trigger')} onCommit={snap('trigger')} step={tick} min={tick} error={says('trigger')} />}
         {type !== 'market' && <NumberField label={type === 'stop' ? 'Stop price' : 'Limit price'} asPrice value={ticket.entry} onChange={set('entry')} onCommit={snap('entry')} step={tick} min={tick} error={says('entry')} />}
         <NumberField label={futures ? 'Contracts' : 'Shares'} value={contracts} onChange={set('contracts')} min={1} max={limit} digits={0} error={says('contracts')} />
@@ -94,7 +96,7 @@ export default function Ticket({ desk, summary }) {
         {elsewhere && <p className="error" role="alert">{elsewhere}</p>}
         {heavy && <p className="caution">This risks more than the {money(left)} you have left{left < summary.limits.drawdownLeft ? ' today' : ''}.</p>}
         <button className="btn btn-wide card-send" disabled={!!problem || !!blocked}>
-          {long ? 'Buy' : 'Sell'} {Number.isFinite(contracts) ? contracts : ''} {shortSymbol(symbol)} {type === 'market' ? 'now' : `at ${price(ticket.entry)}`}
+          {long ? 'Buy' : 'Sell'} {Number.isFinite(contracts) ? contracts : ''} {shortSymbol(symbol)} {type === 'market' ? 'now' : atOnce ? `now, near ${price(last)}` : `at ${price(ticket.entry)}`}
         </button>
         <button type="button" className="btn btn-wide" onClick={clearTicket}>Discard</button>
       </div>

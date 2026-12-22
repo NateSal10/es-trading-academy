@@ -3,6 +3,7 @@ import useDesk, { samePrices } from '../../store/desk'
 import { expectedFill, ORDER_TYPES, profit, rFor } from '../../lib/trading/engine'
 import { roundToTick, shortSymbol, tickSize, unitName } from '../../lib/instruments'
 import { price, rMultiple, signedMoney } from '../../lib/format'
+import { catchFocus } from '../../lib/hooks'
 import { formatDateTime } from '../../lib/time'
 import { Check, NumberField } from '../ui/fields'
 import { Confirm } from '../ui/Modal'
@@ -79,7 +80,7 @@ export default function Position({ order, desk, warning }) {
           <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
         </div>
         <Trail order={order} desk={desk} />
-        {canProtect && !desk.blocked && <button type="button" className="btn btn-wide" onClick={() => amend({ sl: order.entry }, desk)}>Move stop to entry</button>}
+        {canProtect && !desk.blocked && <button type="button" className="btn btn-wide" onClick={() => { amend({ sl: order.entry }, desk); catchFocus(() => document.querySelector('[data-testid=open-position]')) }}>Move stop to entry</button>}
         {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
         {last == null
           ? <button type="button" className="btn btn-wide" onClick={() => setDropping(true)}>Drop this trade</button>

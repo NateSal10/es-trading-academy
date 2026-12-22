@@ -4,7 +4,7 @@ import { download, tradesToCsv } from '../../lib/backtest/csv'
 import { shortSymbol } from '../../lib/instruments'
 import { duration, price, rMultiple, signedMoney, tone } from '../../lib/format'
 import { formatDateTime } from '../../lib/time'
-import { Segmented } from '../ui/fields'
+import { Segmented, Select } from '../ui/fields'
 
 const REASON = { target: 'Target', stop: 'Stop', end: 'End of data' }
 const COLUMNS = [
@@ -39,6 +39,10 @@ export default function Trades({ result, seconds, selected, onSelect }) {
         <button type="button" className="btn btn-small" onClick={() => download(tradesToCsv(result.trades), `backtest-${shortSymbol(symbol).toLowerCase()}-${timeframe}.csv`)}>Download CSV</button>
       </div>
       <div className="table-scroll">
+        <div className="sort-by">
+          <Select label="Sort by" value={sort.key} onChange={(key) => { setSort({ key, dir: 1 }); setLimit(PAGE) }} options={COLUMNS.map((c) => ({ value: c.key, label: c.key === 'number' ? 'Order taken' : c.label }))} />
+          <button type="button" className="btn btn-small" onClick={() => by(sort.key)}>{sort.dir > 0 ? <ArrowUp size={14} /> : <ArrowDown size={14} />}{sort.dir > 0 ? 'Lowest first' : 'Highest first'}</button>
+        </div>
         <table className="table stack backtest-trades">
           <thead>
             <tr>
@@ -56,7 +60,7 @@ export default function Trades({ result, seconds, selected, onSelect }) {
                 <td className="c-time num quiet">{formatDateTime(t.openedAt)}</td>
                 <td className="c-name"><span className="side" data-side={t.side}>{t.side === 'LONG' ? 'Long' : 'Short'}</span></td>
                 <td className={`c-main num right ${tone(t.pnl)}`}><b>{signedMoney(t.pnl)}</b></td>
-                <td className="num right">{rMultiple(t.r)}</td>
+                <td className="c-r num right">{rMultiple(t.r)}</td>
                 <td className="num right" data-label="In">{price(t.entry)}</td>
                 <td className="num right" data-label="Out">{price(t.exit)}</td>
                 <td>{REASON[t.reason]}</td>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { EVENTS_BY_DATE } from '../../data/economicCalendar'
 import { addDays, formatDateKey, tradingDayOf, weekdayOf } from '../../lib/time'
+import { catchFocus } from '../../lib/hooks'
 import { plural, signedMoney, tone } from '../../lib/format'
 
 const shiftMonth = (month, n) => {
@@ -40,7 +41,7 @@ export default function Calendar({ summary, onPick }) {
         <h2>{formatDateKey(`${month}-01`, { month: 'long', year: 'numeric' })}</h2>
         <b className={`num ${tone(total)}`}>{signedMoney(total)}</b>
         <div className="calendar-nav">
-          {month !== now && <button type="button" className="btn btn-small" onClick={() => setMonth(null)}>This month</button>}
+          {month !== now && <button type="button" className="btn btn-small" onClick={() => { setMonth(null); catchFocus(() => document.querySelector('.calendar-nav button')) }}>This month</button>}
           <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={18} /></button>
           <button type="button" className="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={18} /></button>
         </div>
