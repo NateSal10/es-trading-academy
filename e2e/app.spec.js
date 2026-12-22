@@ -162,6 +162,9 @@ test.describe('signed out', () => {
     const go = page.getByRole('button', { name: 'Sign in', exact: true })
     await go.click()
     await expect(page.getByRole('alert')).toHaveText('That email and password don’t match.')
+    db.auth.token = { status: 504, json: { msg: 'Processing this request timed out' } }
+    await go.click()
+    await expect(page.locator('.auth').getByRole('alert')).toContainText('The sign-in service is having trouble (error 504)')
     db.auth.token = { json: session() }
     await go.click()
     await expect(page.locator('.rail-now')).toHaveText('$50,000')

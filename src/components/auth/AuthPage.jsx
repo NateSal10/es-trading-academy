@@ -19,6 +19,8 @@ function explain(error) {
   if (/already registered/i.test(message)) return 'There’s already an account with that email. Try signing in.'
   if (/different from the old/i.test(message)) return 'Choose a password you haven’t used here before.'
   if (/rate limit|too many|only request this after/i.test(message) || error?.status === 429) return 'Too many tries. Wait a minute, then try again.'
+  // It answered, but something behind it is down, so the connection here isn't the problem.
+  if (error?.status >= 500) return `The sign-in service is having trouble (error ${error.status}). Wait a minute, then try again.`
   if (/fetch|network/i.test(message) || error?.name === 'AuthRetryableFetchError') return 'Couldn’t reach the server. Check your connection and try again.'
   return message || 'That didn’t work. Try again.'
 }
