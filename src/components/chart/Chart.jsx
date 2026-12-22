@@ -16,6 +16,7 @@ import { dragDrawing, hitDrawing, Layer, paintDrawings, paintEdges, paintZoneLab
 
 const GRAB = 7
 const wall = (time) => time + etOffset(time)
+const forced = window.matchMedia('(forced-colors: active)')
 const TOKENS = { ground: 'ground', ink: 'ink', ink2: 'ink-2', rule: 'rule', ruleStrong: 'rule-strong', up: 'up', down: 'down', upFill: 'up-fill', downFill: 'down-fill', amber: 'amber', azure: 'azure', violet: 'violet' }
 const readColors = () => Object.fromEntries(Object.entries(TOKENS).map(([k, v]) => [k, token(v)]))
 
@@ -224,7 +225,9 @@ export default function Chart({
     for (const l of lines) {
       const color = { up: c.up, down: c.down, ink: c.ink }[l.tone]
       const label = { up: c.upFill, down: c.downFill, ink: c.ink }[l.tone]
-      const options = { price: l.price, color, axisLabelColor: label, axisLabelTextColor: l.tone === 'ink' ? c.ground : '#ffffff', lineWidth: 1, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.label }
+      // High-contrast mode repaints the labels, so there the chart picks text that shows up on them.
+      const labelText = forced.matches ? '' : l.tone === 'ink' ? c.ground : '#ffffff'
+      const options = { price: l.price, color, axisLabelColor: label, axisLabelTextColor: labelText, lineWidth: 1, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.label }
       const existing = api.priceLines.get(l.id)
       if (existing) existing.applyOptions(options)
       else api.priceLines.set(l.id, api.series.createPriceLine(options))

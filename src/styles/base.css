@@ -269,8 +269,9 @@ body:has(.replay) .toasts { bottom: 76px; }
 
 /* Windows high contrast replaces every background, so say with borders and system colours what fills said. */
 @media (forced-colors: active) {
-  :is([aria-checked='true'], [aria-pressed='true'], [aria-current='true'], [aria-selected='true'], .btn-on):not(.tabs a) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  :is([aria-checked='true'], [aria-pressed='true'], [aria-current='true'], [aria-selected='true'], .btn-on):not(.tabs a) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
   :is([aria-checked='true'], [aria-current='true'], [aria-selected='true']) :is(small, span, b, td) { color: inherit; }
+  .tabs a[aria-current] { text-decoration: underline; text-underline-offset: 5px; }
   .check input:checked { forced-color-adjust: none; background: Highlight; }
   .check input:checked::after { border-color: HighlightText; }
   .btn, .input, .select, .number, .segmented, .notice, .toast, .popover, .modal, .palette, .position-chip, .meter, .cell, .replay-play { border: 1px solid ButtonText; }
