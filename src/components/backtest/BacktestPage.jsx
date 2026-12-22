@@ -1,233 +1,190 @@
-import { useState, useCallback } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import '../../styles/practice.css'
+import '../../styles/dashboard.css'
+import '../../styles/backtest.css'
 import useStore from '../../store'
-import { useChartData } from '../../hooks/useChartData'
-import { runBacktest, getPointValue } from '../../engine/backtestEngine'
-import { buildStrategy, computeBrZones } from '../../engine/ruleEngine'
-import ChartWithMarkers from './ChartWithMarkers'
-import BacktestResults from './BacktestResults'
-import RuleBuilder, { DEFAULT_RULE_CONFIG } from './RuleBuilder'
+import { useFeed, useRetry } from '../../lib/feed/feed'
+import { aggregate, TIMEFRAMES } from '../../lib/feed/candles'
+import { FUTURES, shortSymbol } from '../../lib/instruments'
+import { checkRules, restoreRules } from '../../lib/backtest/rules'
+import { runBacktest } from '../../lib/backtest/run'
+import { duration, money, percent, plural, rMultiple, signedMoney, tone } from '../../lib/format'
+import { formatDay } from '../../lib/time'
+import Chart from '../chart/Chart'
+import LinePlot from '../ui/LinePlot'
+import { Segmented, Select } from '../ui/fields'
+import RuleBuilder from './RuleBuilder'
+import Trades from './Trades'
 
-const SYMBOLS = ['ES=F', 'NQ=F', 'MES=F']
-const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h']
-
-const btnBase = {
-  border: 'none',
-  borderRadius: '6px',
-  padding: '6px 14px',
-  fontSize: '12px',
-  cursor: 'pointer',
-  fontWeight: 600,
-}
+const SYMBOLS = Object.entries(FUTURES).map(([value, f]) => ({ value, label: f.root }))
+const FRAMES = ['1m', '5m', '15m', '30m', '1h'].map((t) => ({ value: t, label: t }))
 
 export default function BacktestPage() {
-  const [symbol, setSymbol] = useState('ES=F')
-  const [tf, setTf] = useState('5m')
-  const [startingBalance, setStartingBalance] = useState(10000)
-  const [ruleConfig, setRuleConfig] = useState(DEFAULT_RULE_CONFIG)
-  const [results, setResults] = useState(null)
-  const [running, setRunning] = useState(false)
-  const [error, setError] = useState(null)
-  const [brZones, setBrZones] = useState([])
+  const saved = useStore((s) => s.rules)
+  const [rules, setRules] = useState(() => restoreRules(saved))
+  const [result, setResult] = useState(null)
+  const results = useRef(null)
+  const { seconds } = TIMEFRAMES[rules.timeframe]
+  const feed = useFeed(rules.symbol, rules.timeframe)
+  const retry = useRetry(rules.symbol, rules.timeframe)
+  const problems = checkRules(rules, seconds)
+  const loaded = feed.status === 'ready'
 
-  const saveBacktestResult = useStore((s) => s.saveBacktestResult)
-  const { candles, loading, isLive } = useChartData(symbol, tf)
+  const change = (next) => {
+    setRules(next)
+    useStore.getState().setRules(next)
+  }
 
-  const pointValue = getPointValue(symbol.replace('=F', ''))
-  const canRun = candles.length > 0 && !loading && !running && ruleConfig.conditions.length > 0
-
-  const handleRun = useCallback(() => {
-    if (!canRun) return
-    setError(null)
-    setRunning(true)
-
-    setTimeout(() => {
-      try {
-        const strategy = buildStrategy(ruleConfig)
-        const config = {
-          startingBalance,
-          pointValue,
-          contractQty: 1,
-          commission: 0,
-        }
-        const result = runBacktest(candles, strategy, {}, config)
-        setResults(result)
-        setBrZones(computeBrZones(ruleConfig, candles))
-        saveBacktestResult({
-          strategyId: 'custom_rule',
-          strategyName: 'Custom Rule',
-          symbol,
-          timeframe: tf,
-          params: ruleConfig,
-          metrics: result.metrics,
-          trades: result.trades,
-          equityCurve: result.equityCurve,
-        })
-      } catch (err) {
-        setError(err.message || 'Backtest failed')
-      } finally {
-        setRunning(false)
-      }
-    }, 50)
-  }, [canRun, candles, ruleConfig, symbol, tf, startingBalance, pointValue, saveBacktestResult])
-
-  const overlayMetrics = results ? {
-    totalPnl: results.metrics?.totalPnL,
-    winRate: results.metrics?.winRate,
-    maxDrawdown: results.metrics?.maxDrawdown,
-    totalTrades: results.metrics?.totalTrades,
-  } : null
+  const run = () => {
+    setResult({ ...runBacktest(feed.candles, rules), source: feed.source })
+    if (window.matchMedia('(max-width: 960px)').matches) requestAnimationFrame(() => results.current?.scrollIntoView({ behavior: 'smooth' }))
+  }
+  const stale = result && result.rules !== rules
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '80vh' }}>
-
-      {/* ── Config Bar ──────────────────────────────────────────────────────── */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '10px 16px',
-        background: 'var(--bg2)',
-        borderBottom: '1px solid var(--border)',
-        flexWrap: 'wrap',
-      }}>
-        {/* Symbol */}
-        <select
-          value={symbol}
-          onChange={(e) => { setSymbol(e.target.value); setResults(null) }}
-          style={{
-            background: 'var(--card)',
-            border: '1px solid var(--border)',
-            borderRadius: '5px',
-            color: 'var(--text)',
-            padding: '5px 8px',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            outline: 'none',
-          }}
-        >
-          {SYMBOLS.map((s) => <option key={s} value={s}>{s.replace('=F', '')}</option>)}
-        </select>
-
-        <div style={{ width: '1px', height: '20px', background: 'var(--border)' }} />
-
-        {/* Timeframe */}
-        <div style={{ display: 'flex', gap: '3px' }}>
-          {TIMEFRAMES.map((t) => (
-            <button
-              key={t}
-              onClick={() => { setTf(t); setResults(null) }}
-              style={{
-                ...btnBase,
-                padding: '4px 9px',
-                background: tf === t ? 'var(--accent)' : 'var(--card)',
-                color: tf === t ? '#fff' : 'var(--muted)',
-                border: '1px solid var(--border)',
-              }}
-            >
-              {t}
-            </button>
-          ))}
+    <main className="page backtest">
+      <form className="rules-panel" aria-label="Rules" onSubmit={(e) => { e.preventDefault(); if (problems.ok && loaded) run() }}>
+        <div>
+          <h1>Backtest</h1>
+          <p className="quiet">See how a set of entry rules would have done on recent prices.</p>
         </div>
-
-        <div style={{ width: '1px', height: '20px', background: 'var(--border)' }} />
-
-        {/* Starting Balance */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-          <span style={{ fontSize: '11px', color: 'var(--muted)' }}>Balance</span>
-          <span style={{ fontSize: '11px', color: 'var(--muted)' }}>$</span>
-          <input
-            type="number"
-            min="1000"
-            step="1000"
-            value={startingBalance}
-            onChange={(e) => setStartingBalance(parseInt(e.target.value) || 10000)}
-            style={{
-              background: 'var(--card)',
-              border: '1px solid var(--border)',
-              borderRadius: '5px',
-              color: 'var(--text)',
-              padding: '4px 8px',
-              fontSize: '12px',
-              width: '80px',
-              outline: 'none',
-              fontFamily: "'JetBrains Mono', monospace",
-            }}
-          />
+        <section className="rule-section">
+          <h2>Market</h2>
+          <Segmented label="Symbol" value={rules.symbol} onChange={(symbol) => change({ ...rules, symbol, ...(isBig(symbol) !== isBig(rules.symbol) && scaled(rules, symbol)) })} options={SYMBOLS} />
+          <Segmented label="Candle size" value={rules.timeframe} onChange={(timeframe) => change({ ...rules, timeframe })} options={FRAMES} />
+        </section>
+        <RuleBuilder rules={rules} problems={problems} onChange={change} />
+        <div className="rules-run">
+          {problems.form && <p className="error" role="alert">{problems.form}</p>}
+          <button className="btn btn-primary btn-wide" disabled={!problems.ok || !loaded}>{loaded || feed.status === 'error' ? 'Run backtest' : 'Loading prices…'}</button>
         </div>
+      </form>
 
-        {/* Data source badge */}
-        <span style={{
-          fontSize: '10px',
-          color: isLive ? 'var(--green-bright)' : 'var(--amber)',
-          background: isLive ? 'rgba(34,197,94,0.1)' : 'rgba(251,191,36,0.1)',
-          border: `1px solid ${isLive ? 'rgba(34,197,94,0.25)' : 'rgba(251,191,36,0.25)'}`,
-          borderRadius: '4px',
-          padding: '2px 7px',
-        }}>
-          {loading ? 'Loading…' : isLive ? 'Live' : 'Sim'}
-        </span>
-
-        {/* Run button */}
-        <button
-          onClick={handleRun}
-          disabled={!canRun}
-          style={{
-            ...btnBase,
-            marginLeft: 'auto',
-            background: canRun ? '#22c55e' : 'var(--bg2)',
-            color: canRun ? '#000' : 'var(--muted)',
-            border: canRun ? 'none' : '1px solid var(--border)',
-            minWidth: '80px',
-          }}
-        >
-          {running ? 'Running…' : '▶ Run'}
-        </button>
+      <div className="results" ref={results}>
+        {feed.status === 'error' && <div className="notice"><p>Prices couldn’t be loaded.</p><button type="button" className="btn btn-small" onClick={retry}>Try again</button></div>}
+        {stale && <div className="notice"><p>You’ve changed the rules since this run. Run it again to update the results.</p></div>}
+        {result
+          ? <Results key={result.equity.length + result.trades.length + result.metrics.net} result={result} />
+          : <Before feed={feed} rules={rules} seconds={seconds} />}
       </div>
-
-      {/* ── Chart ────────────────────────────────────────────────────────────── */}
-      <ChartWithMarkers
-        symbol={symbol}
-        nativeTf={tf}
-        trades={results?.trades ?? null}
-        metrics={overlayMetrics}
-        brZones={brZones}
-      />
-
-      {/* ── Rule Builder ─────────────────────────────────────────────────────── */}
-      <div style={{ padding: '16px' }}>
-        <RuleBuilder
-          value={ruleConfig}
-          onChange={setRuleConfig}
-          pointValue={pointValue}
-        />
-      </div>
-
-      {/* ── Error ────────────────────────────────────────────────────────────── */}
-      {error && (
-        <div style={{
-          margin: '0 16px 16px',
-          padding: '10px 14px',
-          background: 'rgba(239,68,68,0.1)',
-          border: '1px solid rgba(239,68,68,0.3)',
-          borderRadius: '8px',
-          fontSize: '13px',
-          color: '#ef4444',
-        }}>
-          {error}
-        </div>
-      )}
-
-      {/* ── Results ──────────────────────────────────────────────────────────── */}
-      {results && (
-        <div style={{ padding: '0 16px 24px' }}>
-          <BacktestResults
-            metrics={results.metrics}
-            equityCurve={results.equityCurve}
-            trades={results.trades}
-          />
-        </div>
-      )}
-    </div>
+    </main>
   )
 }
+
+const isBig = (symbol) => FUTURES[symbol].stop === 80
+/** Nasdaq moves about four times as many points as the S&P, so keep the stop and target comparable. */
+const scaled = (rules, symbol) => {
+  const k = isBig(symbol) ? 4 : 0.25
+  return { stop: rules.stop * k, target: rules.target * k }
+}
+
+const spanOf = (candles) => (candles.length ? `${formatDay(candles[0].time)} to ${formatDay(candles.at(-1).time)}` : '')
+
+function Before({ feed, rules, seconds }) {
+  return (
+    <section className="block">
+      <div className="block-head">
+        <h2>{shortSymbol(rules.symbol)}, {rules.timeframe} candles</h2>
+        {feed.source === 'sim' && <span className="tag">Simulated prices</span>}
+        <span className="quiet small num">{spanOf(feed.candles)}</span>
+      </div>
+      <div className="backtest-chart"><Chart candles={feed.candles} seconds={seconds} viewKey={rules.symbol + rules.timeframe} overlay={!feed.candles.length && <div className="chart-state"><p>{feed.status === 'error' ? 'No prices' : 'Loading prices…'}</p></div>} /></div>
+      <p className="quiet">Set your rules, then run the backtest. Entries, exits and results appear here.</p>
+    </section>
+  )
+}
+
+function Results({ result }) {
+  const { metrics: m, rules, candles, trades, equity } = result
+  const { seconds } = TIMEFRAMES[rules.timeframe]
+  const [view, setView] = useState(rules.timeframe)
+  const [selected, setSelected] = useState(null)
+  const chart = useRef(null)
+  const viewSeconds = TIMEFRAMES[view].seconds
+  const shown = useMemo(() => (viewSeconds === seconds ? candles : aggregate(candles, viewSeconds)), [candles, viewSeconds, seconds])
+  const bigger = Object.keys(TIMEFRAMES).filter((t) => TIMEFRAMES[t].seconds >= seconds && TIMEFRAMES[t].seconds <= 14400)
+
+  const markers = useMemo(() => {
+    const place = (time) => shown.findLast((c) => c.time <= time)?.time ?? time
+    const picked = trades.find((t) => t.number === selected)
+    return (picked ? [picked] : trades).flatMap((t) => {
+      const long = t.side === 'LONG'
+      return [
+        { time: place(t.openedAt), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? 'blue' : 'red', text: picked ? `${long ? 'Buy' : 'Sell'} ${t.entry.toFixed(2)}` : '' },
+        { time: place(t.closedAt), position: long ? 'aboveBar' : 'belowBar', shape: 'square', color: 'ink2', size: 0.6, text: picked ? `Out ${t.exit.toFixed(2)}` : '' },
+      ]
+    }).sort((a, b) => a.time - b.time)
+  }, [trades, shown, selected])
+  const focus = useMemo(() => {
+    const t = trades.find((x) => x.number === selected)
+    return t ? { start: t.openedAt, end: t.closedAt } : null
+  }, [trades, selected])
+  const zones = useMemo(() => ({ boxes: result.ranges.map((r) => ({ ...r, outline: true })) }), [result])
+  const points = useMemo(() => [
+    { x: 0, value: rules.startingBalance, title: 'Start' },
+    ...trades.map((t) => ({ x: t.exitIndex + 1, value: equity[t.exitIndex].balance, title: `Trade ${t.number}, ${signedMoney(t.pnl)}`, number: t.number })),
+    { x: candles.length, value: equity.at(-1)?.balance ?? rules.startingBalance, title: 'End' },
+  ], [trades, equity, candles, rules])
+
+  const select = (number) => {
+    setSelected(number)
+    chart.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+  // Escape goes back to showing every trade.
+  useEffect(() => {
+    if (selected == null) return
+    const onKey = (e) => { if (e.key === 'Escape') setSelected(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected])
+
+  return (
+    <>
+      <section className="verdict" aria-label="Result">
+        <p className={`big num ${tone(m.net)}`} data-testid="backtest-net">{signedMoney(m.net)}</p>
+        <p>
+          {m.trades
+            ? <>{plural(m.trades, 'trade')} in {plural(m.days, 'trading day')}, {spanOf(candles)}.{m.trades < 30 && ' That’s too few to tell skill from luck.'}</>
+            : <>These rules never triggered in {plural(m.days, 'trading day')}, {spanOf(candles)}. Try loosening one.</>}
+          {result.source === 'sim' && <> <b>These were simulated prices, so the result says nothing about the real market.</b></>}
+        </p>
+      </section>
+
+      {m.trades > 0 && (
+        <dl className="metrics num">
+          {[
+            ['Win rate', percent(m.winRate)],
+            ['Profit factor', m.profitFactor === Infinity ? 'No losses' : m.profitFactor?.toFixed(2) ?? '–'],
+            ['Average trade', signedMoney(m.expectancy)],
+            ['Average R', rMultiple(m.averageR)],
+            ['Average win', signedMoney(m.averageWin)],
+            ['Average loss', signedMoney(m.averageLoss)],
+            ['Largest drawdown', `${money(m.maxDrawdown)} (${percent(m.maxDrawdownPct, 1)})`],
+            ['Longest losing run', plural(m.lossStreak, 'trade')],
+            ['Time in a trade', duration((m.averageBars * seconds) / 60)],
+            ['Sharpe ratio', m.sharpe?.toFixed(2) ?? '–'],
+          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+      )}
+
+      <section className="block" ref={chart}>
+        <div className="block-head">
+          <h2>{shortSymbol(rules.symbol)}{selected ? `, trade ${selected}` : ''}</h2>
+          {selected && <button type="button" className="btn btn-small" onClick={() => setSelected(null)}>Show all trades</button>}
+          <div className="view-as"><Select label="Show candles as" hideLabel value={view} onChange={setView} options={bigger.map((t) => ({ value: t, label: `${t} candles` }))} /></div>
+        </div>
+        <div className="backtest-chart"><Chart candles={shown} seconds={viewSeconds} viewKey={view} markers={markers} focus={focus} zones={zones} /></div>
+      </section>
+
+      {m.trades > 0 && (
+        <section className="block">
+          <div className="block-head"><h2>Balance</h2></div>
+          <LinePlot points={points} start={rules.startingBalance} step label={`Balance over the test, ending at ${money(points.at(-1).value)}`} onPick={(p) => p.number && select(p.number)} />
+        </section>
+      )}
+      {m.trades > 0 && <Trades result={result} seconds={seconds} selected={selected} onSelect={(t) => select(t.number)} />}
+      <p className="small quiet">Entries happen at the open after a signal. If one candle touches both the stop and the target, the stop counts. Slippage isn’t included.</p>
+    </>
+  )
+}
+

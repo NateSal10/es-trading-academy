@@ -1,483 +1,232 @@
+// Accounts, trades and chart settings. Kept in memory, saved to localStorage straight away, and
+// copied to Supabase shortly after. Order handling lives in ./desk.
+
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import {
-  fetchUserData, syncSettings, syncSettingsNow,
-  syncJournalAdd, syncJournalUpdate, syncJournalDelete,
-  syncQuizResult, syncAccount, syncPaperAccount, initUserData,
-  cancelAllTimers,
-} from './sync'
+import { defaultAccounts, isDefaultAccount, makeAccount } from '../lib/trading/account'
+import { FUTURES_SYMBOLS } from '../lib/instruments'
+import { newId } from '../lib/id'
+import { fetchRemote, pushRemote } from './sync'
+import { migratePersisted } from './migrate'
 
-// Helper: cap dailyPnL map to the last `maxDays` days (default 90).
-// Shape: Record<string, number> keyed by 'YYYY-MM-DD' (matches Supabase accounts.daily_pnl JSONB).
-// Idempotent — safe to call on already-pruned data or on {}.
-function pruneDailyPnL(dailyPnL, maxDays = 90) {
-  if (!dailyPnL || typeof dailyPnL !== 'object') return {}
-  const cutoff = new Date()
-  cutoff.setDate(cutoff.getDate() - maxDays)
-  const cutoffStr = cutoff.toISOString().slice(0, 10) // YYYY-MM-DD
-  return Object.fromEntries(
-    Object.entries(dailyPnL).filter(([dateKey]) => dateKey >= cutoffStr)
-  )
-}
+const DEFAULT_INDICATORS = { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true }
+const DEFAULT_LAYERS = { fvg: false, ob: false, liq: false }
+const DEFAULT_SESSIONS = { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false }
 
-// Helper: downsample equity curve to maxPoints for storage
-function downsampleCurve(curve, maxPoints) {
-  if (!curve || curve.length <= maxPoints) return curve
-  const step = curve.length / maxPoints
-  const result = []
-  for (let i = 0; i < maxPoints; i++) {
-    result.push(curve[Math.floor(i * step)])
-  }
-  // Always include the last point
-  if (result[result.length - 1] !== curve[curve.length - 1]) {
-    result.push(curve[curve.length - 1])
-  }
-  return result
-}
-
-// Helper: get settings-related fields for sync
-const getSettingsPayload = (s) => ({
-  indicators: s.indicators,
-  smcLayers: s.smcLayers,
-  sessions: s.sessions,
-  magnetEnabled: s.magnetEnabled,
-  brStrategy: s.brStrategy,
-  drawings: s.drawings,
-  completedConcepts: s.completedConcepts,
-  dailyChecklist: s.dailyChecklist,
-  dailyNotes: s.dailyNotes,
+const freshData = () => ({
+  accounts: defaultAccounts(),
+  activeAccountId: 'default-prop',
+  trades: [],
+  drawings: [],
+  indicators: DEFAULT_INDICATORS,
+  layers: DEFAULT_LAYERS,
+  sessions: DEFAULT_SESSIONS,
+  magnet: false,
+  openingBox: false,
+  watchlist: FUTURES_SYMBOLS,
+  rules: null, // the backtest page's current rule set
 })
+
+/** Fill gaps in saved data so a missing or malformed field can't break a screen. */
+function complete(data) {
+  const base = freshData()
+  const next = { ...base, ...data }
+  next.accounts = Array.isArray(data?.accounts) && data.accounts.length ? data.accounts : base.accounts
+  for (const fallback of base.accounts) {
+    if (!next.accounts.some((a) => a.id === fallback.id)) next.accounts = [...next.accounts, fallback]
+  }
+  next.trades = Array.isArray(data?.trades) ? data.trades : []
+  next.drawings = Array.isArray(data?.drawings) ? data.drawings : []
+  next.watchlist = Array.isArray(data?.watchlist) ? data.watchlist : base.watchlist
+  next.indicators = { ...DEFAULT_INDICATORS, ...data?.indicators }
+  next.layers = { ...DEFAULT_LAYERS, ...data?.layers }
+  next.sessions = { ...DEFAULT_SESSIONS, ...data?.sessions }
+  if (!next.accounts.some((a) => a.id === next.activeAccountId)) next.activeAccountId = 'default-prop'
+  return next
+}
+
+const dataOf = (s) => Object.fromEntries(Object.keys(freshData()).map((key) => [key, s[key]]))
+
+/** Unsaved local changes meet newer remote data: keep ours, and add trades made elsewhere. */
+export function mergeUnsaved(local, remote, dirty) {
+  const base = dirty.settings ? { ...remote, ...local } : { ...local, ...remote }
+  if (!dirty.ledger) return { ...base, trades: remote.trades ?? [] }
+  const ours = new Set(local.trades.map((t) => t.id))
+  const accounts = new Map(base.accounts.map((a) => [a.id, a]))
+  const elsewhere = (remote.trades ?? []).filter((t) => {
+    const account = accounts.get(t.accountId)
+    return !ours.has(t.id) && account && !(account.resetAt && t.date <= account.resetAt)
+  })
+  return { ...base, trades: [...elsewhere, ...local.trades] }
+}
+
+let timer = null
+let running = false
+let hydration = 0
 
 const useStore = create(
   persist(
-    (set, get) => ({
-
-      // ─── AUTH STATE ─────────────────────────────────────────────────
-      _userId: null,
-      _hydrated: false,
-
-      hydrateFromSupabase: async (userId) => {
-        set({ _userId: userId })
-        const { state, hasRemoteData, error } = await fetchUserData(userId)
-        if (error) {
-          console.error('store: hydration failed, continuing with local state', error)
-          set({ _hydrated: true })
-          return false
-        }
-        if (hasRemoteData) {
-          set({ ...state, _hydrated: true })
-        } else {
-          // New user with no remote data — create default rows
-          await initUserData(userId)
-          set({ _hydrated: true })
-        }
-        return hasRemoteData
-      },
-
-      clearOnLogout: () => { cancelAllTimers(); set({
-        _userId: null,
-        _hydrated: false,
-        completedConcepts: [],
-        quizHistory: [],
-        journal: [],
-        dailyChecklist: {},
-        dailyNotes: {},
-        account: { startingBalance: 50000, balance: 50000, peakBalance: 50000, dailyPnL: {} },
-        drawings: [],
-        indicators: { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true },
-        smcLayers: { fvg: true, ob: true, liq: true },
-        sessions: { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false },
-        magnetEnabled: false,
-        brStrategy: false,
-        paperAccount: { startingBalance: 10000, balance: 10000, trades: [] },
-      }) },
-
-      // ─── LEARN ─────────────────────────────────────────────────────
-      completedConcepts: [],
-      markConceptDone: (id) => {
-        set(s => ({
-          completedConcepts: s.completedConcepts.includes(id)
-            ? s.completedConcepts
-            : [...s.completedConcepts, id],
-        }))
-        const s = get()
-        if (s._userId) syncSettingsNow(s._userId, getSettingsPayload(s))
-      },
-      unmarkConceptDone: (id) => {
-        set(s => ({
-          completedConcepts: s.completedConcepts.filter(c => c !== id),
-        }))
-        const s = get()
-        if (s._userId) syncSettingsNow(s._userId, getSettingsPayload(s))
-      },
-
-      // ─── QUIZ ──────────────────────────────────────────────────────
-      quizHistory: [],
-      saveQuizResult: (result) => {
-        const entry = { ...result, id: crypto.randomUUID?.() || Math.random().toString(36).slice(2), date: new Date().toISOString() }
-        set(s => ({ quizHistory: [...s.quizHistory, entry] }))
-        const s = get()
-        if (s._userId) syncQuizResult(s._userId, entry)
-      },
-
-      // ─── JOURNAL ───────────────────────────────────────────────────
-      journal: [],
-      addTrade: (trade) => {
-        const newTrade = { ...trade, id: crypto.randomUUID?.() || Math.random().toString(36).slice(2) }
-        set(s => ({ journal: [...s.journal, newTrade] }))
-        const s = get()
-        if (s._userId) syncJournalAdd(s._userId, newTrade)
-      },
-      updateTrade: (id, patch) => {
-        set(s => ({
-          journal: s.journal.map(t => (t.id === id ? { ...t, ...patch } : t)),
-        }))
-        const s = get()
-        if (s._userId) syncJournalUpdate(s._userId, id, patch)
-      },
-      deleteTrade: (id) => {
-        set(s => ({
-          journal: s.journal.filter(t => t.id !== id),
-        }))
-        const s = get()
-        if (s._userId) syncJournalDelete(s._userId, id)
-      },
-
-      // ─── DAILY CHECKLIST ───────────────────────────────────────────
-      dailyChecklist: {},
-      toggleChecklistItem: (date, itemId) => {
-        set(s => {
-          const day = s.dailyChecklist[date] || {}
-          return {
-            dailyChecklist: {
-              ...s.dailyChecklist,
-              [date]: { ...day, [itemId]: !day[itemId] },
-            },
-          }
+    (set, get) => {
+      /** Change some data and queue it to be saved. */
+      const change = (kinds, update) => {
+        set((s) => {
+          const patch = typeof update === 'function' ? update(s) : update
+          if (!patch) return s
+          const dirty = { ...s.dirty }
+          for (const kind of kinds) dirty[kind] = (dirty[kind] || 0) + 1
+          return { ...patch, dirty }
         })
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
+        schedule(kinds.includes('ledger') ? 0 : 1000)
+      }
 
-      // ─── DAILY NOTES ───────────────────────────────────────────────
-      dailyNotes: {},
-      setDailyNote: (date, text) => {
-        set(s => ({
-          dailyNotes: { ...s.dailyNotes, [date]: text },
-        }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
+      const schedule = (ms) => {
+        clearTimeout(timer)
+        timer = setTimeout(() => get().flush(), ms)
+      }
 
-      // ─── ACCOUNT / PROP TRACKER ────────────────────────────────────
-      account: {
-        startingBalance: 50000,
-        balance: 50000,
-        peakBalance: 50000,
-        dailyPnL: {},
-      },
-      updateAccountPnL: (date, delta) => {
-        set(s => {
-          const prev = s.account.dailyPnL[date] || 0
-          const newBalance = s.account.balance + delta
-          const newPeak = Math.max(s.account.peakBalance, newBalance)
-          return {
-            account: {
-              ...s.account,
-              balance: newBalance,
-              peakBalance: newPeak,
-              dailyPnL: pruneDailyPnL({ ...s.account.dailyPnL, [date]: prev + delta }),
-            },
+      return {
+        ...freshData(),
+
+        // ── Saving ────────────────────────────────────────────────────────
+        owner: null,       // whose data this is
+        ready: false,      // remote data has been read, so it is safe to write
+        dirty: {},         // counts of changes not yet saved, by kind
+        saveState: 'idle', // 'idle' | 'saving' | 'saved' | 'error'
+        loadError: false,
+
+        hydrate: async (userId) => {
+          const run = ++hydration
+          const known = get().owner === userId
+          if (get().owner && !known) set({ ...freshData(), dirty: {} })
+          set({ ready: false, loadError: false })
+
+          const { data, error } = await fetchRemote(userId)
+          if (run !== hydration) return
+          if (error) {
+            console.error('Loading saved data failed', error)
+            set({ loadError: true })
+            return
           }
-        })
-        const s = get()
-        if (s._userId) syncAccount(s._userId, s.account)
-      },
-      resetAccount: () => {
-        set(s => ({
-          account: { startingBalance: 50000, balance: 50000, peakBalance: 50000, dailyPnL: {} },
-          paperAccount: {
-            ...s.paperAccount,
-            trades: s.paperAccount.trades.filter(t => t.accountType !== 'prop'),
-          },
-        }))
-        const s = get()
-        if (s._userId) {
-          syncAccount(s._userId, s.account)
-          syncPaperAccount(s._userId, s.paperAccount)
-        }
-      },
-
-      // ─── PRACTICE CHART ────────────────────────────────────────────
-      indicators: { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true },
-      setIndicator: (key, val) => {
-        set(s => ({ indicators: { ...s.indicators, [key]: val } }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-      smcLayers: { fvg: true, ob: true, liq: true },
-      setSMCLayer: (key, val) => {
-        set(s => ({ smcLayers: { ...s.smcLayers, [key]: val } }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-
-      sessions: { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false },
-      setSession: (key, val) => {
-        set(s => ({ sessions: { ...s.sessions, [key]: val } }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-
-      magnetEnabled: false,
-      setMagnetEnabled: (val) => {
-        set({ magnetEnabled: val })
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-
-      brStrategy: false,
-      setBrStrategy: (val) => {
-        set({ brStrategy: val })
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-
-      drawings: [],
-      addDrawing: (drawing) => {
-        set(s => ({ drawings: [...s.drawings, drawing] }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-      updateDrawing: (id, patch) => {
-        set(s => ({
-          drawings: s.drawings.map(d => d.id === id ? { ...d, ...patch } : d),
-        }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-      removeDrawing: (id) => {
-        set(s => ({ drawings: s.drawings.filter(d => d.id !== id) }))
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-      clearDrawings: () => {
-        set({ drawings: [] })
-        const s = get()
-        if (s._userId) syncSettings(s._userId, getSettingsPayload(s))
-      },
-
-      // ─── BACKTEST HISTORY ──────────────────────────────────────────
-      backtestHistory: [],
-      saveBacktestResult: (result) => {
-        const entry = {
-          id: crypto.randomUUID?.() || Math.random().toString(36).slice(2),
-          date: new Date().toISOString(),
-          strategyId: result.strategyId,
-          strategyName: result.strategyName,
-          symbol: result.symbol,
-          timeframe: result.timeframe,
-          params: result.params,
-          metrics: result.metrics,
-          trades: result.trades,
-          // Downsample equity curve to max 200 points
-          equityCurve: downsampleCurve(result.equityCurve, 200),
-        }
-        set(s => ({
-          backtestHistory: [entry, ...s.backtestHistory].slice(0, 50),
-        }))
-      },
-      deleteBacktestResult: (id) => set(s => ({
-        backtestHistory: s.backtestHistory.filter(r => r.id !== id),
-      })),
-      clearBacktestHistory: () => set({ backtestHistory: [] }),
-
-      // ─── STRATEGY VARIANTS ─────────────────────────────────────────
-      strategyVariants: [],
-
-      addVariant: (variant) => set((s) => {
-        // If name collision: overwrite the existing variant
-        const existing = s.strategyVariants.find(v => v.name === variant.name);
-        if (existing) {
-          return {
-            strategyVariants: s.strategyVariants.map(v =>
-              v.name === variant.name
-                ? { ...variant, id: v.id }  // keep original id, update everything else
-                : v
-            )
-          };
-        }
-        // Prepend new variant; prune oldest if over 20
-        const updated = [variant, ...s.strategyVariants];
-        if (updated.length > 20) {
-          updated.pop();  // remove oldest (last element)
-        }
-        return { strategyVariants: updated };
-      }),
-
-      deleteVariant: (id) => set((s) => ({
-        strategyVariants: s.strategyVariants.filter(v => v.id !== id),
-      })),
-
-      clearVariants: () => set({ strategyVariants: [] }),
-
-      // ─── WATCHLIST ─────────────────────────────────────────────────
-      watchlist: ['ES=F', 'NQ=F', 'MES=F'],
-      addToWatchlist: (symbol) => set(s => ({
-        watchlist: s.watchlist.includes(symbol) ? s.watchlist : [...s.watchlist, symbol],
-      })),
-      removeFromWatchlist: (symbol) => set(s => ({
-        watchlist: s.watchlist.filter(t => t !== symbol),
-      })),
-
-      // ─── NAMED ACCOUNTS ────────────────────────────────────────────
-      // Each: { id, name, type: 'prop'|'paper', startingBalance, balance, peakBalance, dailyPnL:{} }
-      namedAccounts: [
-        { id: 'default-prop',  name: 'Prop 50K',       type: 'prop',  startingBalance: 50000, balance: 50000, peakBalance: 50000, dailyPnL: {} },
-        { id: 'default-paper', name: 'Paper Trading',  type: 'paper', startingBalance: 10000, balance: 10000, peakBalance: 10000, dailyPnL: {} },
-      ],
-      activeAccountId: 'default-prop',
-      createNamedAccount: (name, type, startingBalance) => set(s => ({
-        namedAccounts: [...s.namedAccounts, {
-          id: crypto.randomUUID?.() || Math.random().toString(36).slice(2), name, type,
-          startingBalance, balance: startingBalance,
-          peakBalance: startingBalance, dailyPnL: {},
-        }],
-      })),
-      deleteNamedAccount: (id) => set(s => {
-        if (id === 'default-prop' || id === 'default-paper') return {}
-        return {
-          namedAccounts: s.namedAccounts.filter(a => a.id !== id),
-          activeAccountId: s.activeAccountId === id ? 'default-prop' : s.activeAccountId,
-        }
-      }),
-      renameNamedAccount: (id, name) => set(s => ({
-        namedAccounts: s.namedAccounts.map(a => a.id === id ? { ...a, name } : a),
-      })),
-      setActiveAccount: (id) => set({ activeAccountId: id }),
-      updateNamedAccountPnL: (id, pnl, date) => set(s => {
-        const acc = s.namedAccounts.find(a => a.id === id)
-        if (!acc) return {}
-        const newBalance = acc.balance + pnl
-        const newPeak = Math.max(acc.peakBalance, newBalance)
-        const prev = acc.dailyPnL[date] || 0
-        return {
-          namedAccounts: s.namedAccounts.map(a => a.id === id ? {
-            ...a, balance: newBalance, peakBalance: newPeak,
-            dailyPnL: pruneDailyPnL({ ...a.dailyPnL, [date]: prev + pnl }),
-          } : a),
-        }
-      }),
-      resetNamedAccount: (id) => set(s => ({
-        namedAccounts: s.namedAccounts.map(a => a.id === id ? {
-          ...a, balance: a.startingBalance, peakBalance: a.startingBalance, dailyPnL: {},
-        } : a),
-      })),
-
-      // Paper trading account
-      paperAccount: { startingBalance: 10000, balance: 10000, trades: [] },
-      setPaperStartingBalance: (bal) => {
-        set(s => ({
-          paperAccount: { ...s.paperAccount, startingBalance: bal },
-        }))
-        const s = get()
-        if (s._userId) syncPaperAccount(s._userId, s.paperAccount)
-      },
-      resetPaperAccount: (bal) => {
-        set(s => {
-          const b = bal ?? s.paperAccount.startingBalance
-          return { paperAccount: { startingBalance: b, balance: b, trades: [] } }
-        })
-        const s = get()
-        if (s._userId) syncPaperAccount(s._userId, s.paperAccount)
-      },
-
-      updatePaperTrade: (id, patch) => {
-        set(s => ({
-          paperAccount: {
-            ...s.paperAccount,
-            trades: s.paperAccount.trades.map(t => t.id === id ? { ...t, ...patch } : t),
-          },
-        }))
-        const s = get()
-        if (s._userId) syncPaperAccount(s._userId, s.paperAccount)
-      },
-
-      addPaperTrade: (trade) => {
-        const date = (trade.date ?? new Date().toISOString()).split('T')[0]
-        set(s => {
-          // Stamp accountId so the dashboard can filter per named account
-          const withId = { ...trade, id: trade.id ?? (crypto.randomUUID?.() || Math.random().toString(36).slice(2)), accountId: s.activeAccountId }
-          // Update the named account P&L for the active account
-          const activeAcc = s.namedAccounts.find(a => a.id === s.activeAccountId)
-          const updatedNamed = activeAcc ? s.namedAccounts.map(a => {
-            if (a.id !== s.activeAccountId) return a
-            const newBal  = a.balance + trade.pnl
-            const newPeak = Math.max(a.peakBalance, newBal)
-            const prev    = a.dailyPnL[date] || 0
-            return { ...a, balance: newBal, peakBalance: newPeak, dailyPnL: pruneDailyPnL({ ...a.dailyPnL, [date]: prev + trade.pnl }) }
-          }) : s.namedAccounts
-
-          if (trade.accountType === 'prop') {
-            const newBal  = s.account.balance + trade.pnl
-            const newPeak = Math.max(s.account.peakBalance, newBal)
-            const prevDay = s.account.dailyPnL[date] || 0
-            return {
-              namedAccounts: updatedNamed,
-              account: {
-                ...s.account,
-                balance: newBal,
-                peakBalance: newPeak,
-                dailyPnL: pruneDailyPnL({ ...s.account.dailyPnL, [date]: prevDay + trade.pnl }),
-              },
-              paperAccount: {
-                ...s.paperAccount,
-                trades: [...s.paperAccount.trades, withId],
-              },
-            }
+          const s = get()
+          const unsaved = known && (s.dirty.settings || s.dirty.ledger)
+          let next
+          let dirty = {}
+          if (data && unsaved) {
+            next = mergeUnsaved(dataOf(s), data, s.dirty)
+            dirty = s.dirty
+          } else if (data) {
+            next = data
+          } else {
+            // New to the server: whatever is on this device becomes the first save.
+            next = dataOf(s)
+            dirty = { settings: 1, ledger: 1 }
           }
-          return {
-            namedAccounts: updatedNamed,
-            paperAccount: {
-              ...s.paperAccount,
-              balance: s.paperAccount.balance + trade.pnl,
-              trades: [...s.paperAccount.trades, withId],
-            },
-          }
-        })
-        const s = get()
-        if (s._userId) {
-          syncPaperAccount(s._userId, s.paperAccount)
-          if (trade.accountType === 'prop') syncAccount(s._userId, s.account)
-        }
-      },
-    }),
+          set({ ...complete(next), owner: userId, ready: true, dirty, saveState: dirty.settings || dirty.ledger ? 'idle' : 'saved' })
+          get().flush()
+        },
 
+        flush: async () => {
+          clearTimeout(timer)
+          const { owner, ready, dirty } = get()
+          const kinds = Object.keys(dirty).filter((k) => dirty[k])
+          if (!ready || !owner || !kinds.length || running) return
+          running = true
+          set({ saveState: 'saving' })
+          const ok = await pushRemote(owner, get(), kinds)
+          running = false
+          if (get().owner !== owner) return
+          if (!ok) {
+            set({ saveState: 'error' })
+            schedule(15000)
+            return
+          }
+          set((s) => {
+            // Anything that changed while we were saving still needs another go.
+            const left = Object.fromEntries(Object.entries(s.dirty).filter(([k, n]) => n !== dirty[k]))
+            return { dirty: left, saveState: Object.keys(left).length ? 'saving' : 'saved' }
+          })
+          if (Object.keys(get().dirty).length) schedule(0)
+        },
+
+        /** Signed out: forget this user, unless there is work here that hasn't been saved yet. */
+        release: () => {
+          clearTimeout(timer)
+          hydration++
+          const { dirty, owner } = get()
+          if (owner && (dirty.settings || dirty.ledger)) set({ ready: false, saveState: 'idle' })
+          else set({ ...freshData(), owner: null, ready: false, dirty: {}, saveState: 'idle', loadError: false })
+        },
+
+        // ── Accounts ──────────────────────────────────────────────────────
+        selectAccount: (id) => change(['settings'], { activeAccountId: id }),
+        createAccount: ({ name, type, startingBalance, rules }) => {
+          const account = makeAccount({ name, type, startingBalance, rules })
+          change(['settings'], (s) => ({ accounts: [...s.accounts, account], activeAccountId: account.id }))
+          return account
+        },
+        renameAccount: (id, name) => change(['settings'], (s) => ({
+          accounts: s.accounts.map((a) => (a.id === id ? { ...a, name } : a)),
+        })),
+        resetAccount: (id, startingBalance) => change(['settings', 'ledger'], (s) => ({
+          accounts: s.accounts.map((a) => (a.id === id
+            ? { ...a, startingBalance: startingBalance ?? a.startingBalance, carry: 0, peakFloor: 0, resetAt: new Date().toISOString() }
+            : a)),
+          trades: s.trades.filter((t) => t.accountId !== id),
+        })),
+        deleteAccount: (id) => {
+          if (isDefaultAccount(id)) return
+          change(['settings', 'ledger'], (s) => ({
+            accounts: s.accounts.filter((a) => a.id !== id),
+            trades: s.trades.filter((t) => t.accountId !== id),
+            activeAccountId: s.activeAccountId === id ? 'default-prop' : s.activeAccountId,
+          }))
+        },
+
+        // ── Trades ────────────────────────────────────────────────────────
+        addTrade: (trade) => change(['ledger'], (s) => (
+          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, { ...trade, id: trade.id ?? newId() }] }
+        )),
+        updateTrade: (id, patch) => change(['ledger'], (s) => ({
+          trades: s.trades.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        })),
+        deleteTrade: (id) => change(['ledger'], (s) => ({ trades: s.trades.filter((t) => t.id !== id) })),
+
+        // ── Chart ─────────────────────────────────────────────────────────
+        toggleIndicator: (key) => change(['settings'], (s) => ({ indicators: { ...s.indicators, [key]: !s.indicators[key] } })),
+        toggleLayer: (key) => change(['settings'], (s) => ({ layers: { ...s.layers, [key]: !s.layers[key] } })),
+        toggleSession: (key) => change(['settings'], (s) => ({ sessions: { ...s.sessions, [key]: !s.sessions[key] } })),
+        toggleMagnet: () => change(['settings'], (s) => ({ magnet: !s.magnet })),
+        toggleOpeningBox: () => change(['settings'], (s) => ({ openingBox: !s.openingBox })),
+        addDrawing: (drawing) => change(['settings'], (s) => ({ drawings: [...s.drawings, { id: newId(), ...drawing }] })),
+        updateDrawing: (id, patch) => change(['settings'], (s) => ({
+          drawings: s.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)),
+        })),
+        removeDrawing: (id) => change(['settings'], (s) => ({ drawings: s.drawings.filter((d) => d.id !== id) })),
+        setDrawings: (drawings) => change(['settings'], { drawings }),
+
+        addToWatchlist: (symbol) => change(['settings'], (s) => (
+          s.watchlist.includes(symbol) ? null : { watchlist: [...s.watchlist, symbol] }
+        )),
+        removeFromWatchlist: (symbol) => change(['settings'], (s) => ({ watchlist: s.watchlist.filter((w) => w !== symbol) })),
+
+        setRules: (rules) => change(['settings'], { rules }),
+      }
+    },
     {
       name: 'es-academy-v2',
+      version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({
-        completedConcepts: s.completedConcepts,
-        quizHistory: s.quizHistory,
-        journal: s.journal,
-        dailyChecklist: s.dailyChecklist,
-        dailyNotes: s.dailyNotes,
-        account: s.account,
-        drawings: s.drawings,
-        indicators: s.indicators,
-        smcLayers: s.smcLayers,
-        sessions: s.sessions,
-        magnetEnabled: s.magnetEnabled,
-        brStrategy: s.brStrategy,
-        paperAccount: s.paperAccount,
-        backtestHistory: s.backtestHistory,
-        strategyVariants: s.strategyVariants,
-        watchlist: s.watchlist,
-        namedAccounts: s.namedAccounts,
-        activeAccountId: s.activeAccountId,
-      }),
-    }
-  )
+      migrate: migratePersisted,
+      merge: (saved, current) => ({ ...current, ...complete(saved), owner: saved?.owner ?? null, dirty: saved?.dirty ?? {} }),
+      partialize: (s) => ({ ...dataOf(s), owner: s.owner, dirty: s.dirty }),
+    },
+  ),
 )
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => useStore.getState().flush())
+}
+
+export const useActiveAccount = () => useStore((s) => s.accounts.find((a) => a.id === s.activeAccountId) ?? s.accounts[0])
 
 export default useStore

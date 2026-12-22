@@ -1,99 +1,47 @@
-/**
- * Static US economic calendar events for 2025-2026.
- * Time is Eastern Time (ET). Impact: 'high' = major market mover.
- */
-export const ECONOMIC_EVENTS = [
-  // ── 2025 ──────────────────────────────────────────────────────────────────
+// The three scheduled releases that reliably move index futures. Times are ET.
+// CPI and jobs dates follow the BLS schedule, including the reports that moved after the 2025 and
+// 2026 funding lapses. Fed dates are the second day of each meeting, when the decision comes out.
+// The Fed's October 2027 meeting is about strategy, with no decision planned, so it isn't listed.
 
-  // NFP (first Friday of each month)
-  { date: '2025-01-10', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Dec 2024)' },
-  { date: '2025-02-07', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Jan 2025)' },
-  { date: '2025-03-07', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Feb 2025)' },
-  { date: '2025-04-04', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Mar 2025)' },
-  { date: '2025-05-02', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Apr 2025)' },
-  { date: '2025-06-06', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (May 2025)' },
-  { date: '2025-07-03', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Jun 2025)' },
-  { date: '2025-08-01', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Jul 2025)' },
-  { date: '2025-09-05', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Aug 2025)' },
-  { date: '2025-10-03', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Sep 2025)' },
-  { date: '2025-11-07', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Oct 2025)' },
-  { date: '2025-12-05', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Nov 2025)' },
+const EVENTS = {
+  jobs: {
+    label: 'Jobs', name: 'Jobs report', time: '8:30 AM',
+    dates: `
+      2025-01-10 2025-02-07 2025-03-07 2025-04-04 2025-05-02 2025-06-06 2025-07-03 2025-08-01
+      2025-09-05 2025-11-20 2025-12-16
+      2026-01-09 2026-02-11 2026-03-06 2026-04-03 2026-05-08 2026-06-05 2026-07-02 2026-08-07
+      2026-09-04 2026-10-02 2026-11-06 2026-12-04
+      2027-01-08 2027-02-05 2027-03-05 2027-04-02 2027-05-07 2027-06-04 2027-07-02 2027-08-06
+      2027-09-03 2027-10-08 2027-11-05 2027-12-03`,
+  },
+  cpi: {
+    label: 'CPI', name: 'Consumer price index', time: '8:30 AM',
+    dates: `
+      2025-01-15 2025-02-12 2025-03-12 2025-04-10 2025-05-13 2025-06-11 2025-07-15 2025-08-12
+      2025-09-11 2025-10-24 2025-12-18
+      2026-01-13 2026-02-13 2026-03-11 2026-04-10 2026-05-12 2026-06-10 2026-07-14 2026-08-12
+      2026-09-11 2026-10-14 2026-11-10 2026-12-10
+      2027-01-13 2027-02-11 2027-03-10 2027-04-13 2027-05-12 2027-06-10 2027-07-14 2027-08-11
+      2027-09-14 2027-10-14 2027-11-10 2027-12-10`,
+  },
+  fed: {
+    label: 'Fed', name: 'Fed rate decision', time: '2:00 PM',
+    dates: `
+      2025-01-29 2025-03-19 2025-05-07 2025-06-18 2025-07-30 2025-09-17 2025-10-29 2025-12-10
+      2026-01-28 2026-03-18 2026-04-29 2026-06-17 2026-07-29 2026-09-16 2026-10-28 2026-12-09
+      2027-01-27 2027-03-17 2027-04-28 2027-06-09 2027-07-28 2027-09-15 2027-11-17`,
+  },
+}
 
-  // CPI
-  { date: '2025-01-15', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Dec 2024)' },
-  { date: '2025-02-12', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Jan 2025)' },
-  { date: '2025-03-12', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Feb 2025)' },
-  { date: '2025-04-10', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Mar 2025)' },
-  { date: '2025-05-13', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Apr 2025)' },
-  { date: '2025-06-11', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (May 2025)' },
-  { date: '2025-07-11', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Jun 2025)' },
-  { date: '2025-08-12', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Jul 2025)' },
-  { date: '2025-09-10', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Aug 2025)' },
-  { date: '2025-10-14', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Sep 2025)' },
-  { date: '2025-11-13', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Oct 2025)' },
-  { date: '2025-12-10', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Nov 2025)' },
+export const EVENTS_BY_DATE = {}
+for (const { dates, ...event } of Object.values(EVENTS)) {
+  for (const date of dates.trim().split(/\s+/)) (EVENTS_BY_DATE[date] ??= []).push({ date, ...event })
+}
 
-  // FOMC (8 per year in 2025)
-  { date: '2025-01-29', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2025-03-19', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
-  { date: '2025-05-07', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2025-06-18', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
-  { date: '2025-07-30', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2025-09-17', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
-  { date: '2025-10-29', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2025-12-10', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
+const ORDERED = Object.keys(EVENTS_BY_DATE).sort()
 
-  // PPI
-  { date: '2025-01-14', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (Dec 2024)' },
-  { date: '2025-02-13', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (Jan 2025)' },
-  { date: '2025-03-13', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (Feb 2025)' },
-  { date: '2025-04-11', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (Mar 2025)' },
-  { date: '2025-05-15', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (Apr 2025)' },
-  { date: '2025-06-12', time: '8:30 AM ET', label: 'PPI', desc: 'Producer Price Index (May 2025)' },
-
-  // GDP (quarterly advance estimates)
-  { date: '2025-01-30', time: '8:30 AM ET', label: 'GDP', desc: 'Advance Q4 2024 GDP' },
-  { date: '2025-04-30', time: '8:30 AM ET', label: 'GDP', desc: 'Advance Q1 2025 GDP' },
-  { date: '2025-07-30', time: '8:30 AM ET', label: 'GDP', desc: 'Advance Q2 2025 GDP' },
-  { date: '2025-10-29', time: '8:30 AM ET', label: 'GDP', desc: 'Advance Q3 2025 GDP' },
-
-  // ── 2026 ──────────────────────────────────────────────────────────────────
-
-  // NFP 2026
-  { date: '2026-01-09', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Dec 2025)' },
-  { date: '2026-02-06', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Jan 2026)' },
-  { date: '2026-03-06', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Feb 2026)' },
-  { date: '2026-04-03', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Mar 2026)' },
-  { date: '2026-05-08', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (Apr 2026)' },
-  { date: '2026-06-05', time: '8:30 AM ET', label: 'NFP', desc: 'Non-Farm Payrolls (May 2026)' },
-
-  // CPI 2026
-  { date: '2026-01-14', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Dec 2025)' },
-  { date: '2026-02-11', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Jan 2026)' },
-  { date: '2026-03-11', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Feb 2026)' },
-  { date: '2026-04-09', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Mar 2026)' },
-  { date: '2026-05-13', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (Apr 2026)' },
-  { date: '2026-06-10', time: '8:30 AM ET', label: 'CPI', desc: 'Consumer Price Index (May 2026)' },
-
-  // FOMC 2026
-  { date: '2026-01-28', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2026-03-18', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
-  { date: '2026-05-06', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Statement' },
-  { date: '2026-06-17', time: '2:00 PM ET', label: 'FOMC', desc: 'Fed Rate Decision + Projections' },
-]
-
-// Build a lookup map: date string → array of events
-export const EVENTS_BY_DATE = ECONOMIC_EVENTS.reduce((map, ev) => {
-  if (!map[ev.date]) map[ev.date] = []
-  map[ev.date].push(ev)
-  return map
-}, {})
-
-// Colors per event type
-export const EVENT_COLORS = {
-  NFP:  '#22c55e',
-  CPI:  '#f59e0b',
-  FOMC: '#4f8ef7',
-  PPI:  '#a78bfa',
-  GDP:  '#fb923c',
+/** The next release on or after a date, or null once the list runs out. */
+export function nextEvent(date) {
+  const found = ORDERED.find((d) => d >= date)
+  return found ? EVENTS_BY_DATE[found][0] : null
 }

@@ -1,154 +1,113 @@
-// Generates ~390 realistic 5-min ES futures candles across 5 trading days
-// Timestamps are actual recent trading day dates so the chart shows dates correctly
+// Stand-in futures prices for when market data can't be reached. Fully determined by symbol and
+// time: every timeframe shows the same market, a reload doesn't change it, and new bars keep
+// arriving while the real session would be open.
 
-function lastNTradingDays(n) {
-  const days = [];
-  const d = new Date();
-  // Go back far enough to collect n trading days
-  for (let i = 30; i >= 0 && days.length < n; i--) {
-    const t = new Date(d);
-    t.setDate(d.getDate() - i);
-    if (t.getDay() !== 0 && t.getDay() !== 6) days.push(new Date(t));
-  }
-  return days.slice(-n);
+import { FUTURES } from '../lib/instruments'
+import { aggregate } from '../lib/feed/candles'
+import { addDays, etToUnix, SESSION_START, tradingDay, weekdayOf } from '../lib/time'
+
+const MINUTES = 23 * 60 // 6 PM to 5 PM the next day
+
+function hash(text) {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
+  return h >>> 0
 }
 
-// Seeded pseudo-random for deterministic-looking (but fresh each load) price action
-function mkRng(seed) {
-  let s = seed;
+function rng(seed) {
+  let s = seed
   return () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    return (s >>> 0) / 0xffffffff;
-  };
-}
-
-// Generate candles for a given interval (seconds).
-// Covers enough history to be useful for replay regardless of timeframe.
-export function buildSimCandles(intervalSecs = 300) {
-  const rng = mkRng(Date.now() & 0xffff);
-
-  // Full session: 4 AM ET → 8 PM ET = 16 hours (covers pre-market + RTH + after-hours)
-  // 4 AM ET = 08:00 UTC (EDT, UTC-4)
-  const barsPerDay = {
-    60:    960,   // 1m  — 16h × 60
-    300:   192,   // 5m  — 16h × 12
-    900:    64,   // 15m — 16h × 4
-    1800:   32,   // 30m — 16h × 2
-    3600:   16,   // 1h  — 16 bars
-    14400:   4,   // 4h  — 4 bars
-    86400:   1,   // 1D
-  }[intervalSecs] || 192;
-
-  const isDaily = intervalSecs >= 86400;
-  const days = isDaily ? lastNTradingDays(500) : lastNTradingDays(Math.ceil(300 / barsPerDay) + 2);
-
-  const candles = [];
-  let price = 5650;
-
-  for (const day of days) {
-    const base = new Date(day);
-
-    if (isDaily) {
-      // One candle per day, closing price
-      const t = Math.floor(base.getTime() / 1000);
-      const dayBias = (rng() - 0.45) * 15;
-      const vol = 8 + rng() * 12;
-      const open = price;
-      const close = open + dayBias + (rng() - 0.5) * vol;
-      const high = Math.max(open, close) + rng() * vol * 0.6;
-      const low  = Math.min(open, close) - rng() * vol * 0.6;
-      candles.push({
-        time: t, open: +open.toFixed(2), high: +high.toFixed(2),
-        low: +low.toFixed(2), close: +close.toFixed(2),
-        volume: Math.floor(50000 + rng() * 100000),
-      });
-      price = close;
-      const drift = price - 5285;
-      if (Math.abs(drift) > 200) price -= drift * 0.1;
-      continue;
-    }
-
-    // Intraday: start at 4:00 AM ET (08:00 UTC, EDT = UTC-4)
-    // Covers: pre-market (4–9:30 AM), RTH (9:30 AM–4:15 PM), after-hours (4:15–8 PM)
-    base.setUTCHours(8, 0, 0, 0);
-    let t = Math.floor(base.getTime() / 1000);
-
-    const dayBias  = (rng() - 0.5) * 8;
-    const rthBias  = dayBias;
-    const pmBias   = -dayBias * 0.6;
-
-    // Fractional breakpoints relative to 16-hour session:
-    //   pre-market:  0.00 – 0.34  (4 AM  – 9:30 AM,  5.5h)
-    //   RTH open:    0.34 – 0.37  (9:30  – 10:00 AM, burst)
-    //   RTH AM:      0.37 – 0.60  (10 AM – 12 PM)
-    //   Midday chop: 0.60 – 0.72  (12 PM – 1:55 PM)
-    //   RTH PM:      0.72 – 0.88  (1:55  – 4:15 PM)
-    //   After-hours: 0.88 – 1.00  (4:15  – 8 PM, thin & slow)
-
-    for (let bar = 0; bar < barsPerDay; bar++) {
-      const frac = bar / barsPerDay;
-      let bias = 0;
-      if      (frac <  0.34) bias = (rng() - 0.5) * 1.2;            // pre-market: quiet drift
-      else if (frac <  0.37) bias = (rng() - 0.5) * 14;             // RTH open burst
-      else if (frac <  0.60) bias = rthBias + (rng() - 0.5) * 2;    // RTH AM trend
-      else if (frac <  0.72) bias = (rng() - 0.5) * 1.2;            // midday chop
-      else if (frac <  0.88) bias = pmBias  + (rng() - 0.5) * 2;    // RTH PM
-      else                   bias = (rng() - 0.5) * 0.8;             // after-hours: very quiet
-
-      // Volume profile: heaviest at RTH open, low pre/post market
-      const isPreMkt  = frac < 0.34;
-      const isRTHOpen = frac >= 0.34 && frac < 0.40;
-      const isAfter   = frac >= 0.88;
-      const vol = isRTHOpen ? 5 + rng() * 7
-                : isPreMkt || isAfter ? 0.4 + rng() * 0.8
-                : 1.5 + rng() * 3.5;
-
-      const open  = price;
-      const move  = bias + (rng() - 0.5) * vol;
-      const close = open + move;
-      const wick  = rng() * vol * 0.9;
-      candles.push({
-        time: t,
-        open:  +open.toFixed(2),
-        high:  +(Math.max(open, close) + wick).toFixed(2),
-        low:   +(Math.min(open, close) - wick).toFixed(2),
-        close: +close.toFixed(2),
-        volume: Math.floor((isRTHOpen ? 2000 : isPreMkt || isAfter ? 50 : 300) + rng() * (isRTHOpen ? 3000 : 500)),
-      });
-      price = close;
-      t += intervalSecs;
-    }
-
-    const drift = price - 5285;
-    if (Math.abs(drift) > 80) price -= drift * 0.3;
+    s = (s + 0x6d2b79f5) | 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-
-  return candles;
 }
 
-// Static export for components that need a quick array (e.g. old canvas sim)
-export const CANDLES = [
-  { o: 5218, h: 5226, l: 5212, c: 5222 },
-  { o: 5222, h: 5230, l: 5218, c: 5228 },
-  { o: 5228, h: 5234, l: 5224, c: 5226 },
-  { o: 5226, h: 5232, l: 5216, c: 5220 },
-  { o: 5220, h: 5224, l: 5208, c: 5212 },
-  { o: 5212, h: 5218, l: 5205, c: 5210 },
-  { o: 5210, h: 5212, l: 5197, c: 5200 },
-  { o: 5200, h: 5203, l: 5194, c: 5197 },
-  { o: 5197, h: 5200, l: 5193, c: 5196 },
-  { o: 5196, h: 5222, l: 5194, c: 5220 },
-  { o: 5220, h: 5240, l: 5218, c: 5238 },
-  { o: 5238, h: 5245, l: 5234, c: 5242 },
-  { o: 5242, h: 5248, l: 5238, c: 5245 },
-  { o: 5245, h: 5250, l: 5241, c: 5248 },
-  { o: 5248, h: 5254, l: 5244, c: 5252 },
-  { o: 5252, h: 5255, l: 5244, c: 5246 },
-  { o: 5246, h: 5248, l: 5236, c: 5240 },
-  { o: 5240, h: 5242, l: 5220, c: 5224 },
-  { o: 5224, h: 5235, l: 5218, c: 5232 },
-  { o: 5232, h: 5244, l: 5230, c: 5242 },
-  { o: 5242, h: 5256, l: 5240, c: 5254 },
-  { o: 5254, h: 5264, l: 5252, c: 5262 },
-  { o: 5262, h: 5272, l: 5258, c: 5268 },
-];
+const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r())
+
+/** Where a trading day opens: slow waves around a base price plus a little daily noise. */
+function dayOpen(root, base, day) {
+  const n = Date.parse(`${day}T00:00:00Z`) / 86400000
+  const phase = (hash(root.replace(/^M/, '')) % 1000) / 159
+  const wave = Math.sin(n / 11 + phase) * 0.012 + Math.sin(n / 37 + phase * 2) * 0.03 + Math.sin(n / 4.3 + phase) * 0.004
+  return base * (1 + wave)
+}
+
+// Volatility through the session: quiet overnight, lively at the New York open.
+function activity(minute) {
+  const m = (minute + SESSION_START) % 1440
+  if (m >= 570 && m < 630) return 2.4
+  if (m >= 630 && m < 720) return 1.5
+  if (m >= 720 && m < 840) return 0.9
+  if (m >= 840 && m < 960) return 1.4
+  if (m >= 180 && m < 570) return 0.8
+  return 0.45
+}
+
+const cache = new Map()
+
+function simDay(symbol, day) {
+  const spec = FUTURES[symbol]
+  const root = spec.root.replace(/^M/, '') // micros track their full-size contract
+  const key = `${root}:${day}`
+  if (cache.has(key)) return cache.get(key)
+
+  let next = addDays(day, 1)
+  while (weekdayOf(next) === 0 || weekdayOf(next) === 6) next = addDays(next, 1)
+  const from = dayOpen(root, spec.simBase, day)
+  const to = dayOpen(root, spec.simBase, next)
+  const r = rng(hash(key))
+  const unit = spec.simBase * 0.00011
+
+  // Random walk, then bend it so the day ends where the next one opens.
+  const walk = [0]
+  for (let i = 0; i < MINUTES; i++) walk.push(walk[i] + gauss(r) * unit * activity(i))
+  const drift = to - from - walk[MINUTES]
+  const at = (i) => from + walk[i] + (drift * i) / MINUTES
+
+  const tick = (p) => Math.round(p / spec.tick) * spec.tick
+  const start = etToUnix(addDays(day, -1), SESSION_START)
+  const bars = []
+  for (let i = 0; i < MINUTES; i++) {
+    const open = tick(at(i))
+    const close = tick(at(i + 1))
+    const wick = unit * activity(i) * 0.9
+    bars.push({
+      time: start + i * 60,
+      open,
+      high: tick(Math.max(open, close) + r() * wick),
+      low: tick(Math.min(open, close) - r() * wick),
+      close,
+      volume: Math.round(150 * activity(i) ** 2 * (0.5 + r())),
+    })
+  }
+  cache.set(key, bars)
+  return bars
+}
+
+const DAYS = { 60: 5, 300: 15, 900: 20, 1800: 20, 3600: 45, 14400: 90, 86400: 260 }
+
+export function simCandles(symbol, seconds, now = Date.now() / 1000) {
+  if (!FUTURES[symbol]) return null
+  const days = []
+  for (let day = tradingDay(now); days.length < (DAYS[seconds] ?? 15); day = addDays(day, -1)) {
+    if (weekdayOf(day) !== 0 && weekdayOf(day) !== 6) days.unshift(day)
+  }
+  if (seconds >= 86400) {
+    return days.flatMap((day) => {
+      const bars = simDay(symbol, day).filter((b) => b.time <= now)
+      if (!bars.length) return []
+      return [{
+        time: etToUnix(day),
+        open: bars[0].open,
+        high: Math.max(...bars.map((b) => b.high)),
+        low: Math.min(...bars.map((b) => b.low)),
+        close: bars[bars.length - 1].close,
+        volume: bars.reduce((s, b) => s + b.volume, 0),
+      }]
+    })
+  }
+  const minutes = days.flatMap((day) => simDay(symbol, day)).filter((b) => b.time <= now)
+  return seconds === 60 ? minutes : aggregate(minutes, seconds)
+}

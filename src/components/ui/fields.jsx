@@ -1,0 +1,96 @@
+import { useId, useRef, useState } from 'react'
+
+const show = (value) => (value == null || Number.isNaN(value) ? '' : String(value))
+
+/**
+ * A number you can type or step. Reports NaN while empty or unreadable, so the form that owns it
+ * can say what is wrong instead of silently using an old value.
+ */
+export function NumberField({ label, value, onChange, step = 1, min, max, unit, invalid, hint, digits = 2, disabled, onCommit }) {
+  const [text, setText] = useState(null)
+  const id = useId()
+  const clamp = (n) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n))
+  const nudge = (d) => {
+    const from = Number.isFinite(value) ? value : (min ?? 0)
+    const next = +clamp(Math.round(from / step) * step + d * step).toFixed(digits)
+    setText(null)
+    onChange(next)
+    onCommit?.(next)
+  }
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className="number" data-invalid={!!invalid}>
+        <input
+          id={id} className="num" type="text" inputMode="decimal" autoComplete="off" disabled={disabled}
+          value={text ?? show(value)} aria-invalid={!!invalid}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            const raw = e.target.value
+            setText(raw)
+            const n = Number(raw.replace(/[,$\s]/g, ''))
+            onChange(raw.trim() === '' ? NaN : n)
+          }}
+          onBlur={() => { if (text !== null) onCommit?.(value); setText(null) }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp') { e.preventDefault(); nudge(1) }
+            if (e.key === 'ArrowDown') { e.preventDefault(); nudge(-1) }
+            if (e.key === 'Enter' && onCommit) e.currentTarget.blur()
+          }}
+        />
+        {unit && <span className="number-unit">{unit}</span>}
+        <button type="button" tabIndex={-1} aria-label={`Lower ${label.toLowerCase()}`} disabled={disabled || (min != null && value <= min)} onClick={() => nudge(-1)}>−</button>
+        <button type="button" tabIndex={-1} aria-label={`Raise ${label.toLowerCase()}`} disabled={disabled || (max != null && value >= max)} onClick={() => nudge(1)}>+</button>
+      </div>
+      {hint && <span className="hint num">{hint}</span>}
+    </div>
+  )
+}
+
+/** A row of choices where exactly one is on. Arrow keys move between them. */
+export function Segmented({ label, value, options, onChange }) {
+  const ref = useRef(null)
+  const move = (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const i = options.findIndex((o) => o.value === value)
+    const next = (i + step + options.length) % options.length
+    onChange(options[next].value)
+    ref.current.children[next].focus()
+  }
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label} ref={ref} onKeyDown={move}>
+      {options.map((o, i) => (
+        <button
+          key={o.value} type="button" role="radio" aria-checked={o.value === value} title={o.title}
+          tabIndex={o.value === value || (i === 0 && !options.some((x) => x.value === value)) ? 0 : -1}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Check({ label, checked, onChange, disabled }) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  )
+}
+
+export function Select({ label, value, onChange, options, hideLabel, ...rest }) {
+  const id = useId()
+  return (
+    <div className="field">
+      <label htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>{label}</label>
+      <select id={id} className="select" value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  )
+}

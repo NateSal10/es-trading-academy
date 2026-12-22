@@ -1,0 +1,76 @@
+import { addDays, etParts, etToUnix, weekdayOf } from './time'
+
+// Regular CME equity-index hours. Exchange holidays are not modelled.
+const OPEN = 9 * 60 + 30
+const CLOSE = 16 * 60
+const HALT = 17 * 60
+const REOPEN = 18 * 60
+
+/** What the futures market is doing at `ts`, and when that next changes. */
+export function marketStatus(ts) {
+  const { date, minutes, weekday } = etParts(ts)
+  const at = (day, m) => etToUnix(day, m)
+  const until = (phase, label, next, nextLabel) =>
+    ({ phase, label, nextLabel, minutesLeft: Math.max(0, (next - ts) / 60) })
+
+  if (weekday === 6) return until('closed', 'Closed for the weekend', at(addDays(date, 1), REOPEN), 'opens')
+  if (weekday === 0) {
+    return minutes < REOPEN
+      ? until('closed', 'Closed for the weekend', at(date, REOPEN), 'opens')
+      : until('overnight', 'Overnight session', at(addDays(date, 1), OPEN), 'New York opens')
+  }
+  if (minutes < OPEN) return until('overnight', 'Overnight session', at(date, OPEN), 'New York opens')
+  if (minutes < CLOSE) return until('regular', 'New York session', at(date, CLOSE), 'closes')
+  if (minutes < HALT) return until('overnight', 'After hours', at(date, HALT), 'halts')
+  if (weekday === 5) return until('closed', 'Closed for the weekend', at(addDays(date, 2), REOPEN), 'opens')
+  if (minutes < REOPEN) return until('closed', 'Daily break', at(date, REOPEN), 'opens')
+  const nextOpen = addDays(date, 1)
+  return until('overnight', 'Overnight session', at(nextOpen, OPEN), 'New York opens')
+}
+
+export const isOpen = (ts) => marketStatus(ts).phase !== 'closed'
+
+// One definition of each session, in ET minutes past midnight. Asia starts the evening before.
+export const SESSIONS = {
+  asia:   { label: 'Asia',     start: 20 * 60, end: 3 * 60,  hours: '8 PM – 3 AM' },
+  london: { label: 'London',   start: 3 * 60,  end: 8 * 60,  hours: '3 – 8 AM' },
+  ny:     { label: 'New York', start: 8 * 60,  end: 17 * 60, hours: '8 AM – 5 PM' },
+}
+
+export const KILL_ZONES = [
+  { label: 'London open',  start: 2 * 60,  end: 5 * 60 },
+  { label: 'New York open', start: 7 * 60, end: 10 * 60 },
+  { label: 'London close', start: 10 * 60, end: 12 * 60 },
+]
+
+const inWindow = (minutes, { start, end }) =>
+  start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end
+
+/**
+ * Split candles into contiguous runs that fall inside a window: one entry per day the session
+ * appears, with its real first/last candle times and high/low.
+ */
+export function sessionRuns(candles, window) {
+  const runs = []
+  let run = null
+  let previous = null
+  for (const c of candles) {
+    const { minutes } = etParts(c.time)
+    if (inWindow(minutes, window)) {
+      // More than 12 hours between two in-window candles means the session ended and came round again.
+      if (!run || c.time - previous > 12 * 3600) {
+        run = { start: c.time, end: c.time, high: c.high, low: c.low }
+        runs.push(run)
+      } else {
+        run.end = c.time
+        run.high = Math.max(run.high, c.high)
+        run.low = Math.min(run.low, c.low)
+      }
+      previous = c.time
+    } else run = null
+  }
+  return runs
+}
+
+export const weekdayName = (date) =>
+  ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekdayOf(date)]
