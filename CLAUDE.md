@@ -44,11 +44,18 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 - Pass the desk's whole quote (`useDeskPrices()`) to `submit`, `amend` and `closePosition`. Its `blocked` says why live prices can't be traded on.
 - A trade stays on the contract month and price source it was opened on (`samePrices`, `pinContract`).
 - A trailing stop only moves on what earlier bars did.
-- Replay shows finished candles only, and passes every skipped candle through the engine.
+- Moving a waiting order goes through `moveOrder`, which shifts the stop and target by the change in `expectedFill`, so its risk never changes. The drag preview uses it too.
+- `canTrade` decides whether live orders are possible. Yahoo runs about 10 minutes behind, so prices still arriving doesn't mean the market is open.
+- Replay shows finished candles only, so it leaves out the newest one, and passes every skipped candle through the engine.
+- Yahoo's hourly candles start on the hour for futures and at 9:30 for stocks (`candleStart`).
 
 **Saving**
 - Every change goes through `change(touched, update)` in `store/index.js`, naming the records it touched. They stay in `pending` until a save succeeds.
 - A save always reads the cloud's copy first and lays only the pending records over it, so other tabs and devices aren't overwritten. A failed read never writes.
+- A row is only written if its `updated_at` is still the one that was read. Otherwise the save reads and merges again.
+- Settings and trades are separate rows, and each clears its own pending records as soon as it lands. On a first save the account list goes before the trades.
+- `settled` remembers what was saved lately, so open tabs don't hand each other the same change for ever.
+- `savedAt` on a trade, not `date`, says whether it was made before or after a reset.
 - `loading` must be false before treating someone as signed out, or their unsaved work is cleared.
 - Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed.
 
@@ -58,7 +65,7 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 
 ## Interface
 
-Based on a pit trader's cards: blue means buy, long or profit; red means sell, short or loss; yellow marks what is selected. Primary buttons are ink. The order ticket is the one loud element, so keep everything around it flat.
+Based on a pit trader's cards: blue means buy, long or profit; red means sell, short or loss; yellow marks what is selected and nothing else. Diagonal hatching is room left before a limit. Primary buttons are ink. The order ticket is the one loud element, so keep everything around it flat.
 
 - Tokens are at the top of `src/styles/base.css` with light and dark values. Don't write colours in components.
 - One typeface, Archivo, using its width axis. Use the `num` class wherever figures line up.

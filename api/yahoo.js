@@ -7,9 +7,10 @@ const RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y'])
 
 /** Work out the Yahoo URL for a request, or null if it isn't a chart request we make. */
 export function upstreamUrl(requestUrl) {
-  const url = new URL(requestUrl.replace(/^\/api\/yahoo/, ''), 'http://localhost')
+  let url
   let pathname
   try {
+    url = new URL(requestUrl.replace(/^\/api\/yahoo/, ''), 'http://localhost')
     pathname = decodeURIComponent(url.pathname)
   } catch {
     return null

@@ -18,12 +18,20 @@
 .pit-card th { text-align: left; font-weight: 550; font-size: 0.8125rem; color: var(--card-ink); padding: 6px 8px; border-bottom: 2px solid var(--card-rule); }
 .pit-card td { padding: 7px 8px; border-bottom: 1px solid var(--card-rule); border-left: 1px solid var(--card-rule); font-weight: 550; }
 .pit-card td:first-child { border-left: 0; }
-@media (max-width: 960px) {
+@media (max-width: 60em) {
   .auth { grid-template-columns: 1fr; }
-  .auth { align-content: start; }
+  .auth { grid-template-rows: auto 1fr; }
   .auth-side { order: -1; padding: 0; height: 132px; gap: 0; align-content: start; }
   .auth-side > p { display: none; }
-  .auth-cards { height: 440px; margin-top: 18px; }
+  .auth-cards { height: 440px; margin-top: 18px; width: min(740px, 100% - 28px); }
+  .pit-card[data-side='SHORT'] { top: 6px; }
+  .auth-inner { margin-block: 0; padding-top: 34px; }
   .auth-form { padding: 20px 18px; }
   .auth .brand span { display: inline; }
 }
+@media (max-width: 47.5em) {
+  .pit-card[data-side='SHORT'] { right: auto; left: 52%; top: 22px; }
+}
+.auth-links .link, .auth-label .link { min-height: 24px; }
+.auth-done { font-size: 1.0625rem; }
+@media (pointer: coarse) { .auth-links .link { min-height: 40px; } }

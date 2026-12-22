@@ -76,7 +76,7 @@ function Workspace({ auth, userId }) {
   // This device has nothing for this person yet, so there is nothing right to show until it loads.
   if (!ready && owner !== userId) {
     return loadError
-      ? <Notice title="Your data didn’t load" action={<button type="button" className="btn btn-primary" onClick={retry}>Try again</button>}>Check your connection. Nothing has been changed.</Notice>
+      ? <Notice title="Your data didn’t load" action={<div className="modal-actions"><button type="button" className="btn btn-primary" onClick={retry}>Try again</button><button type="button" className="btn" onClick={() => leave(auth.signOut)}>Sign out</button></div>}>Check your connection. Nothing has been changed.</Notice>
       : <main className="center"><p className="quiet">Loading your accounts…</p></main>
   }
 

@@ -5,7 +5,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import {
-  advanceAll, barsSince, closeTrade, cursorAt, expectedFill, fillIfBetter, placeOrder, validateExits, validateOrder,
+  advanceAll, barsSince, closeTrade, cursorAt, expectedFill, fillIfBetter, moveOrder, placeOrder, validateExits, validateOrder,
 } from '../lib/trading/engine'
 import { maxSize, summarize } from '../lib/trading/account'
 import { TIMEFRAMES } from '../lib/feed/candles'
@@ -70,6 +70,15 @@ export const REASONS = {
 export const samePrices = (order, { source, contract }) =>
   order.mode !== 'live' || ((order.source ?? null) === (source ?? null) && (order.contract ?? null) === (contract ?? null))
 
+/**
+ * Candles that can't change any more, which is all a replay may show. Yahoo runs about ten minutes
+ * behind, so the newest one counts as still forming until well after it should have ended.
+ */
+const finished = (candles, seconds) => {
+  const last = candles.at(-1)
+  return last && last.time + seconds > Date.now() / 1000 - 1800 ? candles.slice(0, -1) : candles
+}
+
 const NOTHING = { order: null, cursor: null, changedAt: 0 }
 
 const initial = () => ({
@@ -113,17 +122,17 @@ const useDesk = create(
           order: null, cursor: null, result: trade,
           replay: s.replay && { ...s.replay, playing: false },
         }))
-        toast(`${REASONS[trade.reason]}: ${signedMoney(trade.pnl)}`, { tone: trade.pnl > 0 ? 'up' : trade.pnl < 0 ? 'down' : 'info' })
+        toast(`${REASONS[trade.reason]}: ${signedMoney(trade.pnl)}`, { fill: true, tone: trade.pnl > 0 ? 'up' : trade.pnl < 0 ? 'down' : 'info' })
       }
 
       const settle = (before, { order, trade }, patch = {}) => {
         if (trade) {
-          if (before.status === 'working') toast('Your order filled.')
+          if (before.status === 'working') toast('Your order filled.', { fill: true })
           finish(trade)
           set((s) => ({ ...patch, cursor: null, replay: patch.replay ?? s.replay }))
           return
         }
-        if (before.status === 'working' && order.status === 'open') toast(`${describe(order)}.`, { tone: order.side === 'LONG' ? 'up' : 'down' })
+        if (before.status === 'working' && order.status === 'open') toast(`${describe(order)}.`, { fill: true, tone: order.side === 'LONG' ? 'up' : 'down' })
         set({ ...patch, order })
       }
 
@@ -228,7 +237,7 @@ const useDesk = create(
             order: placed, cursor: cursorAt(bar), result: null, drawTool: null,
             ticket: { ...s.ticket, side: null, entry: null, trigger: null },
           }))
-          if (placed.status === 'open') toast(`${describe(placed)}.`, { tone: placed.side === 'LONG' ? 'up' : 'down' })
+          if (placed.status === 'open') toast(`${describe(placed)}.`, { fill: true, tone: placed.side === 'LONG' ? 'up' : 'down' })
           return null
         },
 
@@ -261,18 +270,13 @@ const useDesk = create(
           // It filled while its line was still being dragged.
           if (!working && ('entry' in patch || 'trigger' in patch)) return null
           const next = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, typeof v === 'number' && k !== 'trail' ? roundToTick(v, order.symbol) : v]))
-          if ('entry' in next && !('sl' in next) && !('tp' in next)) {
-            // The stop and target keep their distance from the entry.
-            const by = next.entry - order.entry
-            Object.assign(next, { sl: roundToTick(order.sl + by, order.symbol), tp: roundToTick(order.tp + by, order.symbol) })
-          }
           if ('sl' in next) next.trailed = false // placed by hand now
-          let amended = { ...order, ...next }
+          let amended = 'entry' in next || 'trigger' in next ? moveOrder(order, next, last) : { ...order, ...next }
           const problem = working ? validateOrder(amended, last) : validateExits(order, next, last)
           if (problem) return problem
           if (working) amended = fillIfBetter(amended, last, bar?.time)
           set({ order: amended })
-          if (working && amended.status === 'open') toast(`${describe(amended)}.`, { tone: amended.side === 'LONG' ? 'up' : 'down' })
+          if (working && amended.status === 'open') toast(`${describe(amended)}.`, { fill: true, tone: amended.side === 'LONG' ? 'up' : 'down' })
           return null
         },
         dismissResult: () => set({ result: null }),
@@ -303,8 +307,9 @@ const useDesk = create(
           const bar = replay.candles[replay.index - 1]
           return bar ? bar.time + replay.seconds : null
         },
-        startReplay: ({ candles, source, contract }, index) => {
+        startReplay: ({ candles: all, source, contract }, index) => {
           const { order, timeframe } = get()
+          const candles = finished(all, TIMEFRAMES[timeframe].seconds)
           if (order) {
             toast('Close your live trade before starting a replay.', { tone: 'warn' })
             return
@@ -320,9 +325,10 @@ const useDesk = create(
           ticket: { ...s.ticket, side: null, entry: null, trigger: null },
         })),
         /** Candles for a new symbol or timeframe are in. Pick up at the same moment, showing only finished bars. */
-        resumeReplay: ({ candles, source, contract }) => set((s) => {
+        resumeReplay: ({ candles: all, source, contract }) => set((s) => {
           if (!s.replay?.waiting) return {}
           const { seconds } = TIMEFRAMES[s.timeframe]
+          const candles = finished(all, seconds)
           let index = 0
           if (candles[0].time > s.replay.clock) {
             toast('These candles don’t go back that far, so replay moved to where they start.', { tone: 'warn' })

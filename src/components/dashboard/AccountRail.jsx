@@ -16,14 +16,25 @@ export default function AccountRail({ summary }) {
   const gap = 125 // room a label needs
   const showTarget = targetOn && px(limits.target, limits.floor) > gap
   const showStart = account.startingBalance > limits.floor && px(account.startingBalance, limits.floor) > gap && !(showTarget && px(account.startingBalance, limits.target) < gap)
-  const showPeak = peak > balance && px(peak, balance) > 150
-  const place = (v) => ({ left: `${at(v)}%`, '--shift': at(v) < 12 ? '0%' : at(v) > 88 ? '-100%' : '-50%' })
+  // Centre each label on its mark, but never past the ends. Widths are close estimates.
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+  const big = (width < 600 ? 18 : 22) * rem
+  const now = money(balance)
+  const place = (v, text, per = 7.6 * rem) => {
+    const size = text.length * per
+    return { left: Math.max(0, Math.min(width - size, (at(v) / 100) * width - size / 2)) }
+  }
+  const peakText = `Peak ${money(peak)}`
+  const showPeak = peak > balance && place(peak, peakText).left > place(balance, now, big).left + now.length * big + 14
+  const floorText = `Floor ${money(limits.floor)}`
+  const startText = `Start ${money(account.startingBalance)}`
+  const targetText = `Target ${money(limits.target)}`
 
   return (
     <div className="rail" ref={ref}>
       <div className="rail-labels num">
-        <span className="rail-now" style={place(balance)}>{money(balance)}</span>
-        {showPeak && <span style={place(peak)}>Peak {money(peak)}</span>}
+        <span className="rail-now" style={place(balance, now, big)}>{now}</span>
+        {showPeak && <span style={place(peak, peakText)}>{peakText}</span>}
       </div>
       <div className="rail-track">
         <span className="rail-cushion" data-low={limits.drawdownLeft < account.rules.maxDrawdown * 0.3} style={{ left: `${at(limits.floor)}%`, width: `${Math.max(0, at(balance) - at(limits.floor))}%` }} />
@@ -34,9 +45,9 @@ export default function AccountRail({ summary }) {
         <i className="rail-marker" style={{ left: `${at(balance)}%` }} />
       </div>
       <div className="rail-labels num">
-        <span style={place(limits.floor)}>Floor {money(limits.floor)}</span>
-        {showStart && <span style={place(account.startingBalance)}>Start {money(account.startingBalance)}</span>}
-        {showTarget && <span style={place(limits.target)}>Target {money(limits.target)}</span>}
+        <span style={place(limits.floor, floorText)}>{floorText}</span>
+        {showStart && <span style={place(account.startingBalance, startText)}>{startText}</span>}
+        {showTarget && <span style={place(limits.target, targetText)}>{targetText}</span>}
       </div>
     </div>
   )

@@ -27,12 +27,36 @@ export function note(pending, touched) {
   return next
 }
 
+/** `pending` without anything `other` has at least as recent a number for. */
+export const without = (pending, other) => Object.fromEntries(Object.entries(pending).map(([kind, ids]) => [
+  kind, Object.fromEntries(Object.entries(ids).filter(([id, n]) => !(other?.[kind]?.[id] >= n))),
+]))
+
+/**
+ * Remember which changes have reached the cloud, so that open tabs don't hand each other the same
+ * one for ever. The numbers are times, and a day is far longer than tabs take to hear of each other.
+ */
+export function settle(settled, saved) {
+  const next = noPending()
+  for (const kind of Object.keys(next)) {
+    for (const from of [settled?.[kind], saved?.[kind]]) {
+      for (const [id, n] of Object.entries(from ?? {})) {
+        if (n > Math.max(next[kind][id] ?? 0, Date.now() - 86400000)) next[kind][id] = n
+      }
+    }
+  }
+  return next
+}
+
 /** What is still pending once everything in `sent` has been saved. */
 export function clearSent(pending, sent) {
   return Object.fromEntries(Object.entries(pending).map(([kind, ids]) => [
     kind, Object.fromEntries(Object.entries(ids).filter(([id, n]) => sent[kind]?.[id] !== n)),
   ]))
 }
+
+const resetTime = (account) => account?.resetAt ?? ''
+const madeAt = (trade) => trade.savedAt ?? trade.date
 
 function mergeList(local, remote, pending) {
   const ours = new Map(local.filter((item) => pending[item.id]).map((item) => [item.id, item]))
@@ -50,16 +74,24 @@ export function mergeRemote(local, remote, pending) {
   const data = {}
   for (const key of SETTINGS) data[key] = pending.settings[key] ? local[key] : remote[key] ?? local[key]
   data.drawings = mergeList(local.drawings, remote.drawings ?? [], pending.drawings)
+  const there = new Map((remote.accounts ?? []).map((a) => [a.id, a]))
+  // Our change to an account may predate someone else resetting it. Keep the reset, and our name for it.
   const accounts = mergeList(local.accounts, remote.accounts ?? [], pending.accounts)
+    .map((a) => (resetTime(there.get(a.id)) > resetTime(a) ? { ...there.get(a.id), name: a.name } : a))
 
-  // An account we reset or deleted takes the trades the cloud still has for it along.
-  const resetElsewhere = new Map((remote.accounts ?? []).map((a) => [a.id, a.resetAt ?? null]))
-  const cleared = new Set(Object.keys(pending.accounts).filter((id) => {
-    const account = local.accounts.find((a) => a.id === id)
-    return !account || (account.resetAt && resetElsewhere.get(id) !== account.resetAt)
-  }))
-  const theirs = (remote.trades ?? []).filter((t) => pending.trades[t.id] || !cleared.has(t.accountId))
-  data.trades = mergeList(local.trades, theirs, pending.trades)
+  // A reset clears what was traded before it, on whichever side doesn't know of it yet. A deleted
+  // account takes all its trades along.
+  const deleted = new Set(Object.keys(pending.accounts).filter((id) => !local.accounts.some((a) => a.id === id)))
+  const kept = new Map(accounts.map((a) => [a.id, resetTime(a)]))
+  const survives = (side) => {
+    const known = new Map(side.map((a) => [a.id, resetTime(a)]))
+    return (t) => {
+      const reset = kept.get(t.accountId)
+      return !reset || reset === (known.get(t.accountId) ?? '') || madeAt(t) > reset
+    }
+  }
+  const theirs = (remote.trades ?? []).filter((t) => pending.trades[t.id] || !deleted.has(t.accountId)).filter(survives(remote.accounts ?? []))
+  data.trades = mergeList(local.trades.filter(survives(local.accounts)), theirs, pending.trades)
 
   // Another device may have deleted an account we have just traded on. The trade wins.
   data.accounts = adoptOrphans(accounts, data.trades, local.accounts)
@@ -69,9 +101,10 @@ export function mergeRemote(local, remote, pending) {
 
 /**
  * Take over changes another tab has made but not saved yet, so they survive that tab being closed.
- * Returns { data, pending }, or null when there is nothing newer than what we have.
+ * Returns { data, pending }, or null when there is nothing newer than what we have or have saved.
  */
-export function adopt(ours, ourPending, theirs, theirPending) {
+export function adopt(ours, ourPending, theirs, everyPending, settled) {
+  const theirPending = without({ ...noPending(), ...everyPending }, settled)
   const pending = { ...ourPending }
   const data = {}
   for (const kind of LISTS) {

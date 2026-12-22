@@ -163,9 +163,17 @@ export const test = base.extend({
       if (db.failing) return route.fulfill({ status: 500, json: { message: 'down' } })
       if (request.method() === 'GET') return route.fulfill({ json: db.tables[table] ? [db.tables[table]] : [] })
       const row = request.postDataJSON()
-      db.tables[table] = { ...db.tables[table], ...row }
+      const now = db.tables[table]
+      if (request.method() === 'PATCH') {
+        // An update only lands on the version of the row it names.
+        const version = new URL(request.url()).searchParams.get('updated_at')
+        if (!now || version !== (now.updated_at == null ? 'is.null' : `eq.${now.updated_at}`)) return route.fulfill({ json: [] })
+      } else if (now && !(request.headers().prefer ?? '').includes('merge-duplicates')) {
+        return route.fulfill({ status: 409, json: { code: '23505', message: 'duplicate key value' } })
+      }
+      db.tables[table] = { ...now, ...row }
       db.writes.push({ table, row })
-      return route.fulfill({ status: 201, body: '' })
+      return route.fulfill({ status: 201, json: [{ user_id: row.user_id }] })
     })
     await page.context().route('https://e2e.supabase.co/auth/v1/**', async (route) => {
       const path = new URL(route.request().url()).pathname.split('/auth/v1/')[1]

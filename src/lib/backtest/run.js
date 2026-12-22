@@ -3,7 +3,7 @@
 
 import { ema, rsi, sma, vwap } from '../indicators'
 import { etOffset, etParts, tradingDay } from '../time'
-import { isFuture, roundToTick } from '../instruments'
+import { isFuture, roundToTick, tickSize } from '../instruments'
 import { advance, closeTrade, riskDollars } from '../trading/engine'
 import { rulesForSide, toMinutes } from './rules'
 import { measure } from './metrics'
@@ -23,9 +23,13 @@ export function windowRanges(clock, candles, start, end) {
   const at = new Array(candles.length).fill(null)
   let current = null
   let finished = null
+  // Prices may begin partway through a window. Its true high and low are unknown, so leave it out.
+  let partial = candles.length > 0 && clock[0].minutes !== from
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i]
     const { minutes, day, local } = clock[i]
+    if (!inside(minutes, from, to)) partial = false
+    if (partial) continue
     if (inside(minutes, from, to)) {
       const occasion = Math.floor((local - from * 60) / 86400) // which day's window this is, even past midnight
       if (current?.occasion !== occasion) {
@@ -187,7 +191,7 @@ export function runBacktest(candles, rules) {
         const sl = d === 1 ? range.low : range.high
         const limit = {
           ...base, type: 'limit', side: plan.side, status: 'working', entry, sl,
-          tp: roundToTick(entry + Math.abs(entry - sl) * plan.reward * d, rules.symbol),
+          tp: roundToTick(entry + Math.max(tickSize(rules.symbol), roundToTick(Math.abs(entry - sl) * plan.reward, rules.symbol)) * d, rules.symbol),
         }
         const { order: next, trade } = advance(limit, bar)
         openedAt = i

@@ -1,10 +1,13 @@
-import { barDay, tradingDay } from '../time'
+import { candleStart } from './candles'
+import { isFuture } from '../instruments'
+import { isOpen } from '../market'
+import { barDay, etParts, tradingDay } from '../time'
 
 /**
  * Bring a chart's candles up to the latest 1-minute price, so the last candle and the price you
  * trade at always match even though the two are fetched at different moments.
  */
-export function withLatest(candles, minutes, seconds) {
+export function withLatest(candles, minutes, seconds, futures = true) {
   if (!candles.length || !minutes.length) return candles
   if (seconds === 60) return minutes.length > candles.length / 2 ? minutes : candles
   const last = candles[candles.length - 1]
@@ -31,7 +34,7 @@ export function withLatest(candles, minutes, seconds) {
       bar.close = m.close
     } else {
       if (seconds > 3600) break // 4-hour bars wait for their own feed to open the next one
-      const time = Math.floor(m.time / seconds) * seconds
+      const time = candleStart(m.time, seconds, futures)
       if (time > bar.time) {
         out.push(bar)
         bar = { time, open: m.open, high: m.high, low: m.low, close: m.close, volume: m.volume }
@@ -46,5 +49,13 @@ export function withLatest(candles, minutes, seconds) {
   return out
 }
 
-/** Live orders need prices that are still moving. Yahoo's futures run about 10 minutes behind. */
-export const isFresh = (bar, now) => !!bar && now - bar.time < 30 * 60
+/**
+ * Live orders need prices that are still moving, in a market that is open. Yahoo's futures run about
+ * 10 minutes behind, so its last prices keep arriving for a while after the close.
+ */
+export function canTrade(symbol, bar, now) {
+  if (!bar || now - bar.time >= 30 * 60) return false
+  if (isFuture(symbol)) return isOpen(now)
+  const { minutes, weekday } = etParts(now)
+  return weekday > 0 && weekday < 6 && minutes >= 9 * 60 + 30 && minutes < 16 * 60
+}

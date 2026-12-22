@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import useDesk from '../../store/desk'
 import useStore from '../../store'
-import { isFresh } from '../../lib/feed/live'
-import { catchFocus, manageAccounts, useNow } from '../../lib/hooks'
+import { canTrade } from '../../lib/feed/live'
+import { catchFocus, manageAccounts, PHONE, reveal, useNow } from '../../lib/hooks'
 import { limitsWithOpen } from '../../lib/trading/account'
 import { money, rMultiple, signedMoney, tone } from '../../lib/format'
 import { isFuture, shortSymbol } from '../../lib/instruments'
@@ -30,6 +30,8 @@ export default function SidePanel({ desk, summary, onReplay }) {
   useEffect(() => {
     if (previous.current === step) return
     previous.current = step
+    // On a phone the next card can start above what is on screen.
+    if (step !== 'start' && window.matchMedia(PHONE).matches) requestAnimationFrame(() => reveal(panel.current?.querySelector('.card, .result')))
     catchFocus(() => panel.current?.querySelector('.card-flip [aria-checked=true], [data-focus]'))
   }, [step])
 
@@ -85,7 +87,7 @@ function Entry({ desk, summary, result, onReplay }) {
       </div>
     )
   }
-  if (!desk.replay && desk.bar && !isFresh(desk.bar, now)) return <Closed desk={desk} now={now} onReplay={onReplay} />
+  if (!desk.replay && desk.bar && !canTrade(desk.symbol, desk.bar, now)) return <Closed desk={desk} now={now} onReplay={onReplay} />
   return <Ticket desk={desk} summary={summary} />
 }
 
@@ -107,7 +109,7 @@ function Limits({ summary, limits, open }) {
   const row = (label, left, total) => (
     <div>
       <div className="limit-line"><dt>{label}</dt><dd className="num">{money(left)} left</dd></div>
-      <div className="meter" data-tone={left < total * 0.3 ? 'down' : undefined}><span style={{ width: `${Math.min(100, (1 - left / total) * 100)}%` }} /></div>
+      <div className="meter" data-tone={left < total * 0.3 ? 'down' : undefined}><span style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></div>
     </div>
   )
   return (

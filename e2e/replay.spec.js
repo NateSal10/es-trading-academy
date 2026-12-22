@@ -81,3 +81,11 @@ test('live prices don’t touch a replay trade', async ({ desk, market, page }) 
   await expect(desk.position).toBeVisible()
   await expect(time(page)).toHaveText('Mon, Dec 21, 9:30 AM')
 })
+
+test('the newest candle is left out, because it may not have finished', async ({ page }) => {
+  await page.locator('.replay-scrub').press('End')
+  await expect(time(page)).toHaveText('End of data')
+  await expect(page.locator('.chart-readout')).toContainText('10:29')
+  await page.getByRole('radio', { name: '15m', exact: true }).click()
+  await expect(page.locator('.chart-readout')).toContainText('10:15')
+})

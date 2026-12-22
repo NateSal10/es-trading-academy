@@ -12,11 +12,15 @@ const REASON = { target: 'Target', stop: 'Stop', trail: 'Trailing stop', manual:
 export default function TradeTable({ trades }) {
   const table = useRef(null)
   const remove = (trade, index) => {
+    const account = useStore.getState().accounts.find((a) => a.id === trade.accountId)
+    const undo = () => {
+      if (!useStore.getState().restoreTrade(trade, account)) toast('That account has been reset or deleted since, so the trade can’t come back.', { tone: 'warn' })
+    }
     useStore.getState().deleteTrade(trade.id)
-    toast(`${signedMoney(trade.pnl)} trade deleted.`, { action: { label: 'Undo', run: () => useStore.getState().addTrade(trade) } })
+    toast(`${signedMoney(trade.pnl)} trade deleted.`, { action: { label: 'Undo', run: undo } })
     catchFocus(() => {
       const buttons = table.current?.querySelectorAll('.c-act button') ?? []
-      return buttons[Math.min(index, buttons.length - 1)]
+      return buttons[Math.min(index, buttons.length - 1)] ?? document.querySelector('dialog[open] .modal-head button')
     })
   }
   return (
@@ -37,7 +41,7 @@ export default function TradeTable({ trades }) {
                 <td className="num right" data-label="In">{price(t.entry)}</td>
                 <td className="num right" data-label="Out">{price(t.exit)}</td>
                 <td>{REASON[t.reason] ?? '–'}</td>
-                <td data-label="Grade" className={t.grade ? undefined : 'wide-only'}>{t.grade ?? '–'}</td>
+                <td data-label="Grade" className={t.grade ? undefined : 'c-none'}>{t.grade ?? '–'}</td>
                 <td className="c-act"><button type="button" className="icon-btn" aria-label={`Delete trade: ${name}, ${signedMoney(t.pnl)}`} title="Delete trade" onClick={() => remove(t, i)}><Trash2 size={15} /></button></td>
               </tr>
             )

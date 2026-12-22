@@ -1,4 +1,4 @@
-.header { display: flex; align-items: stretch; gap: 22px; height: 54px; padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--rule); position: sticky; top: 0; z-index: 30; }
+.header { display: flex; align-items: stretch; gap: 22px; height: var(--header); padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--rule); position: sticky; top: 0; z-index: 30; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-stretch: 110%; font-size: 1.0625rem; letter-spacing: -0.01em; }
 .tabs { display: flex; gap: 2px; }
 .tabs a { display: flex; align-items: center; padding: 3px 13px 0; border-bottom: 3px solid transparent; color: var(--ink-2); font-weight: 550; text-decoration: none; }
@@ -9,12 +9,12 @@
 .market { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--ink-2); white-space: nowrap; }
 .market b { color: var(--ink); font-weight: 550; }
 .market::before { content: ''; width: 9px; height: 9px; border: 2px solid var(--rule-strong); }
-.market[data-phase='regular']::before { background: var(--yellow); border-color: var(--yellow); }
-.market[data-phase='overnight']::before { border-color: var(--yellow); }
+.market[data-phase='regular']::before { background: var(--ink); border-color: var(--ink); }
+.market[data-phase='overnight']::before { border-color: var(--ink); }
 .position-chip { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 11px; border: 0; border-radius: 4px; background: var(--blue); color: var(--on-color); font-weight: 600; font-size: 0.875rem; white-space: nowrap; }
 .position-chip[data-side='SHORT'] { background: var(--red); }
-.account-button { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 36px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 4px; background: none; }
-.account-button:hover { border-color: var(--rule-strong); }
+.account-button { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 36px; padding: 0 10px; border: 1px solid var(--rule-strong); border-radius: 4px; background: none; }
+.account-button:hover { border-color: var(--ink); }
 .account-button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .account-button b { font-weight: 600; }
 .account-row { justify-content: space-between; gap: 24px; }
@@ -22,7 +22,7 @@
 .menu-check { padding: 0 10px; max-width: 300px; }
 .save-state { padding: 4px 10px 0; }
 
-.banner { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 9px 18px; background: var(--yellow); color: #1b2430; font-size: 0.875rem; }
+.banner { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 9px 18px; background: var(--button); color: var(--button-ink); font-size: 0.875rem; }
 
 .page { width: 100%; max-width: 1360px; margin: 0 auto; padding: 26px 22px 64px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -33,6 +33,8 @@
 .palette input { width: 100%; height: 52px; border: 0; border-bottom: 1px solid var(--rule); background: none; padding: 0 18px; font-size: 1.0625rem; outline: 0; }
 .palette ul { max-height: 46vh; overflow: auto; padding: 8px; }
 .palette .menu-item span:last-child { margin-left: auto; color: var(--ink-2); font-size: 0.8125rem; }
+.palette .menu-item[aria-selected='true'] { background: var(--yellow); color: #1b2430; }
+.palette .menu-item[aria-selected='true'] span:last-child { color: inherit; }
 .palette .hint { padding: 14px 18px; }
 
 .account-list { border-top: 1px solid var(--rule); }
@@ -43,22 +45,35 @@
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .form-grid .wide { grid-column: 1 / -1; }
 
-@media (max-width: 1040px) { .market span { display: none; } }
-@media (max-width: 960px) {
+@media (max-width: 68.75em) { .header:has(.position-chip) .account-button span:first-child { display: none; } }
+@media (max-width: 65em) { .market span { display: none; } }
+@media (max-width: 60em) {
   .header { gap: 12px; }
-  .brand span, .market, .header:has(.position-chip) .account-button span:first-child { display: none; }
+  .brand span, .market { display: none; }
 }
-@media (max-width: 760px) {
-  #root:has(.tabs) { padding-bottom: calc(54px + env(safe-area-inset-bottom)); }
-  .header { padding: 0 12px; gap: 10px; height: 50px; }
+@media (max-width: 47.5em) {
+  :root { --header: 3.125rem; }
+  #root:has(.tabs) { padding-bottom: calc(3.375rem + env(safe-area-inset-bottom)); }
+  .header { padding: 0 12px; gap: 10px; }
   .header-right { gap: 8px; }
   .position-chip { gap: 6px; padding: 0 8px; font-size: 0.8125rem; }
   .header:has(.position-chip) .account-button { padding: 0 7px; gap: 3px; }
   .account-button span:first-child { max-width: 96px; }
   .tabs { position: fixed; z-index: 30; inset: auto 0 0; background: var(--surface); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom); }
-  .tabs a { flex: 1; justify-content: center; height: 54px; padding: 0 0 3px; border-bottom: 0; border-top: 3px solid transparent; }
+  .tabs a { flex: 1; justify-content: center; height: 3.375rem; padding: 0 0 3px; border-bottom: 0; border-top: 3px solid transparent; }
   .tabs a[aria-current='page'] { border-top-color: var(--yellow); }
-  .toasts { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .toasts, body:has(.replay) .toasts { bottom: calc(4.125rem + env(safe-area-inset-bottom)); }
   .page { padding: 18px 14px 40px; }
-  .header .popover { position: fixed; top: 54px; left: 12px; right: 12px; width: auto; max-width: none; }
+  .header .popover { position: fixed; top: calc(var(--header) + 4px); left: 12px; right: 12px; width: auto; max-width: none; }
+}
+@media (max-width: 25em) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
+/* A phone on its side has no height to spare for fixed bars. */
+@media (max-height: 420px) {
+  .header { position: static; }
+}
+@media (max-height: 420px) and (max-width: 47.5em) {
+  #root:has(.tabs) { padding-bottom: 0; }
+  .header { height: auto; flex-wrap: wrap; padding-top: 6px; }
+  .tabs { position: static; order: 5; width: 100%; padding-bottom: 0; }
+  .tabs a { height: 2.5rem; }
 }

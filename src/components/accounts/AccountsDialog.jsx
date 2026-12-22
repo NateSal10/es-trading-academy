@@ -15,11 +15,11 @@ export default function AccountsDialog({ onClose, reset }) {
   return (
     <Modal title={creating ? 'New account' : 'Accounts'} onClose={onClose}>
       {creating
-        ? <CreateAccount onDone={() => setCreating(false)} />
+        ? <CreateAccount onDone={() => { setCreating(false); catchFocus(() => document.querySelector('[data-new]')) }} />
         : (
           <>
             <ul className="account-list">{accounts.map((a) => <AccountRow key={a.id} account={a} start={a.id === reset ? 'reset' : null} />)}</ul>
-            <div><button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>New account</button></div>
+            <div><button type="button" className="btn btn-primary" data-new onClick={() => setCreating(true)}>New account</button></div>
           </>
         )}
     </Modal>
@@ -27,32 +27,35 @@ export default function AccountsDialog({ onClose, reset }) {
 }
 
 function describe(a) {
-  if (a.type === 'paper') return 'Paper account with no loss limits'
-  return `Prop account. Daily loss ${money(a.rules.dailyLoss)}, drawdown ${money(a.rules.maxDrawdown)}, target ${money(a.rules.profitTarget)}, up to ${plural(a.rules.maxContracts, 'contract')}`
+  if (a.type === 'paper') return 'No loss limits'
+  return `Lose up to ${money(a.rules.dailyLoss)} a day or ${money(a.rules.maxDrawdown)} in all, to make ${money(a.rules.profitTarget)}`
 }
 
 const taken = (name, except) => useStore.getState().accounts.some((a) => a.id !== except && a.name.trim().toLowerCase() === name.trim().toLowerCase())
 const nameProblem = (name, except) => (!name.trim() ? 'Give the account a name.' : taken(name, except) ? 'You already have an account with that name.' : null)
 
+const BUSY = 'Close the trade on this account first.'
+
 function AccountRow({ account, start: opening }) {
   const row = useRef(null)
-  const [mode, setModeNow] = useState(opening) // 'rename' | 'reset' | 'delete'
-  const [problem, setProblem] = useState(null)
-  // Closing a form puts focus back on the button that opened it.
+  const busy = useDesk((s) => [s.order, s.parked.order].some((o) => o?.accountId === account.id))
+  const [mode, setModeNow] = useState(busy ? null : opening) // 'rename' | 'reset' | 'delete'
+  const [problem, setProblem] = useState(busy && opening ? BUSY : null)
+  // Opening a form puts focus in it, and closing it puts focus back on the button that opened it.
   const setMode = (next) => {
     const from = mode
     setProblem(null)
     setModeNow(next)
-    if (!next) catchFocus(() => row.current?.querySelector(`[data-mode=${from}]`))
+    catchFocus(() => row.current?.querySelector(next ? 'input, [data-cancel]' : `[data-mode=${from}]`) ?? document.querySelector('[data-new]'))
   }
   const [name, setName] = useState(account.name)
   const [balance, setStart] = useState(account.startingBalance)
   const store = useStore.getState()
   const count = useStore((s) => s.trades.filter((t) => t.accountId === account.id).length)
-  const busy = useDesk((s) => s.order?.accountId === account.id)
+  const active = useStore((s) => s.activeAccountId === account.id)
 
   const begin = (next) => {
-    if (busy && next !== 'rename') { toast('Close the trade on this account first.', { tone: 'warn' }); return }
+    if (busy && next !== 'rename') { setProblem(BUSY); return }
     setName(account.name)
     setStart(account.startingBalance)
     setMode(next)
@@ -61,7 +64,7 @@ function AccountRow({ account, start: opening }) {
   return (
     <li ref={row}>
       <div className="account-line">
-        <div><strong>{account.name}</strong><p className="small quiet">{describe(account)}</p></div>
+        <div><strong>{account.name}</strong>{active && <span className="small quiet"> in use</span>}<p className="small quiet">{describe(account)}</p></div>
         <b className="num">{money(account.balance)}</b>
       </div>
       {!mode && (
@@ -83,26 +86,26 @@ function AccountRow({ account, start: opening }) {
         >
           <input className="input" autoFocus aria-label="Account name" maxLength={40} value={name} aria-invalid={!!problem} onChange={(e) => { setName(e.target.value); setProblem(null) }} />
           <button className="btn btn-primary btn-small">Save</button>
-          <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
+          <button type="button" className="btn btn-small" data-cancel onClick={() => setMode(null)}>Cancel</button>
         </form>
       )}
       {problem && <p className="error" role="alert">{problem}</p>}
       {mode === 'reset' && (
-        <form className="notice" data-tone="down" onSubmit={(e) => { e.preventDefault(); store.resetAccount(account.id, balance); setMode(null); toast(`${account.name} is back to ${money(balance)}.`) }}>
-          <p>This removes {plural(count, 'trade')} from {account.name} for good and starts the balance again.</p>
+        <form className="notice" data-tone="down" onSubmit={(e) => { e.preventDefault(); if (busy) { setMode(null); setProblem(BUSY); return } store.resetAccount(account.id, balance); setMode(null); toast(`${account.name} is back to ${money(balance)}.`) }}>
+          <p>{count ? `This removes ${plural(count, 'trade')} from ${account.name} for good and starts the balance again.` : `${account.name} has no trades. This only sets its starting balance.`}</p>
           <NumberField label="Starting balance" value={balance} onChange={setStart} step={1000} min={100} unit="$" error={balance >= 100 ? null : 'Enter at least $100.'} />
           <div className="account-line">
             <button className="btn btn-danger btn-small" disabled={!(balance >= 100)}>Reset account</button>
-            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
+            <button type="button" className="btn btn-small" data-cancel onClick={() => setMode(null)}>Cancel</button>
           </div>
         </form>
       )}
       {mode === 'delete' && (
         <div className="notice" data-tone="down">
-          <p>Delete {account.name} and its {plural(count, 'trade')}? This can’t be undone.</p>
+          <p>Delete {account.name}{count > 0 && ` and its ${plural(count, 'trade')}`}? This can’t be undone.</p>
           <div className="account-line">
-            <button type="button" className="btn btn-danger btn-small" onClick={() => { store.deleteAccount(account.id); toast(`${account.name} deleted.`) }}>Delete account</button>
-            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
+            <button type="button" className="btn btn-danger btn-small" onClick={() => { if (busy) { setMode(null); setProblem(BUSY); return } store.deleteAccount(account.id); toast(`${account.name} deleted.`); catchFocus(() => document.querySelector('[data-new]')) }}>Delete account</button>
+            <button type="button" className="btn btn-small" data-cancel onClick={() => setMode(null)}>Cancel</button>
           </div>
         </div>
       )}

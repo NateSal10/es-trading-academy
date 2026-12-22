@@ -129,7 +129,7 @@ test.describe('saving', () => {
     db.tables = { user_settings: null, accounts: null, paper_accounts: null }
     db.auth.token = { json: { ...session(), user: other } }
     await page.getByLabel('Email').fill(other.email)
-    await page.getByLabel('Password').fill('password1')
+    await page.getByLabel('Password', { exact: true }).fill('password1')
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(balance(page)).toContainText('$50,000')
     await expect.poll(() => db.tables.paper_accounts?.trades).toEqual([])
@@ -158,7 +158,7 @@ test.describe('signed out', () => {
     await desk.open('dashboard')
     db.auth.token = { status: 400, json: { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' } }
     await page.getByLabel('Email').fill(USER.email)
-    await page.getByLabel('Password').fill('wrong')
+    await page.getByLabel('Password', { exact: true }).fill('wrong')
     const go = page.getByRole('button', { name: 'Sign in', exact: true })
     await go.click()
     await expect(page.getByRole('alert')).toHaveText('That email and password don’t match.')
@@ -173,7 +173,7 @@ test.describe('signed out', () => {
     db.auth.recover = { json: {} }
     await page.getByRole('button', { name: 'Create an account' }).click()
     await page.getByLabel('Email').fill(USER.email)
-    await page.getByLabel('Password').fill('longenough')
+    await page.getByLabel('Password', { exact: true }).fill('longenough')
     await page.getByRole('button', { name: 'Create account' }).click()
     await expect(page.locator('.auth').getByRole('status')).toContainText('Check trader@example.com')
     await page.getByRole('button', { name: 'Back to sign in' }).click()

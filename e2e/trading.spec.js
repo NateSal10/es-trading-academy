@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, NOW } from './fixtures'
 
 test.beforeEach(async ({ desk }) => { await desk.open() })
 
@@ -56,9 +56,9 @@ test('a gap through the stop fills where price opened', async ({ desk, market, p
 test('trailing stop follows price up and locks in profit', async ({ desk, market, page, db }) => {
   await desk.order({ stop: 10, target: 100, trail: 5 })
   await market.bar(6000, 6012, 6000, 6011)
-  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6007')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,007.00')
   await market.bar(6011, 6012, 6008, 6009)
-  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6007')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,007.00')
   await market.bar(6009, 6009, 6005, 6006)
   await expect(desk.result).toContainText('Trailing stop hit')
   await expect(page.getByTestId('result-pnl')).toHaveText('+$350')
@@ -113,10 +113,10 @@ test('stop and target can be moved, but not past the market', async ({ desk, mar
   await desk.order({ stop: 10, target: 20 })
   await market.tick(6008)
   await desk.position.getByRole('button', { name: 'Move stop to entry' }).click()
-  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6000')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,000.00')
   await desk.fill(desk.position, 'Stop loss', 6009)
   await expect(desk.position.getByRole('alert')).toHaveText('The stop has to stay below the current price.')
-  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6000')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,000.00')
   await desk.fill(desk.position, 'Target', 6012)
   await market.bar(6008, 6013, 6007, 6012)
   await expect(page.getByTestId('result-pnl')).toHaveText('+$600')
@@ -196,7 +196,7 @@ test('dragging the stop line on the chart moves the stop', async ({ desk, market
   await page.mouse.move(box.x + 300, y + 25, { steps: 4 })
   await expect(page.locator('.chart-drag')).toHaveText(/^Stop −\$[\d,.]+, 5,\d{3}\.(00|25|50|75)$/) // only prices that can trade
   await page.mouse.up()
-  const moved = Number(await desk.position.getByLabel('Stop loss', { exact: true }).inputValue())
+  const moved = Number((await desk.position.getByLabel('Stop loss', { exact: true }).inputValue()).replace(',', ''))
   expect(moved).toBeLessThan(5990)
   expect((moved * 4) % 1).toBe(0)
   await market.bar(5999, 5999, moved + 0.25, 5992)
@@ -242,3 +242,106 @@ test('no live orders while the market is shut', async ({ desk, page }) => {
   await expect(page.locator('.side-panel')).toContainText('You can’t place live orders until prices move again')
   await expect(desk.ticket).toBeHidden()
 })
+
+test('a drawing keeps its place and times on another timeframe', async ({ desk, page, db }) => {
+  await desk.open()
+  await page.getByRole('radio', { name: '1m', exact: true }).click()
+  const box = await page.locator('.chart-canvas').boundingBox()
+  await page.getByRole('button', { name: 'Box', exact: true }).click()
+  await page.mouse.move(box.x + 420, box.y + 250)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 601, box.y + 330, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(() => db.tables.user_settings?.drawings?.length).toBe(1)
+  const before = db.tables.user_settings.drawings[0]
+
+  // On bigger candles its times fall inside a bar. Feel along the chart for its outline.
+  await page.getByRole('radio', { name: '15m', exact: true }).click()
+  await page.waitForTimeout(400)
+  const edge = await page.locator('.chart-canvas').boundingBox()
+  let found = null
+  for (let x = 40; x < edge.width - 80 && !found; x += 6) {
+    for (const y of [0.3, 0.4, 0.5, 0.6]) {
+      await page.mouse.move(box.x + x, box.y + edge.height * y)
+      if (await page.locator('.chart').getAttribute('data-cursor') === 'pointer') { found = [box.x + x, box.y + edge.height * y]; break }
+    }
+  }
+  expect(found?.[0] - box.x).toBeGreaterThan(100)
+  await page.mouse.move(...found)
+  await page.mouse.down()
+  await page.mouse.move(found[0], found[1] + 14, { steps: 3 })
+  await page.mouse.up()
+  await expect.poll(() => db.tables.user_settings.drawings[0].p1.price).not.toBe(before.p1.price)
+  const after = db.tables.user_settings.drawings[0]
+  expect([after.p1.time, after.p2.time]).toEqual([before.p1.time, before.p2.time])
+
+  // Delete works on the drawing even if a field had focus, and never on another symbol's chart.
+  await page.locator('.ticket-start').getByRole('button', { name: 'Buy' }).click()
+  await desk.ticket.getByLabel('Contracts', { exact: true }).focus()
+  await page.mouse.click(found[0], found[1] + 14)
+  await page.getByRole('button', { name: 'Change symbol' }).click()
+  await page.locator('.watchlist').getByRole('button', { name: /^NQ/ }).click()
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(200)
+  await page.getByRole('button', { name: 'Change symbol' }).click()
+  await page.locator('.watchlist').getByRole('button', { name: /^ES/ }).click()
+  await page.waitForTimeout(400)
+  await page.mouse.click(found[0], found[1] + 14)
+  await expect(page.getByRole('button', { name: 'Delete drawing' })).toBeVisible()
+  await page.keyboard.press('Delete')
+  await expect.poll(() => db.tables.user_settings.drawings.length).toBe(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(() => db.tables.user_settings.drawings.length).toBe(1)
+})
+
+test('one failed request doesn’t put two contract months on a chart', async ({ page, market }) => {
+  let refused = 0
+  await page.context().route(/chart\/ES.*interval=1m/, (route) => {
+    if (refused >= 2) return route.fallback()
+    refused++
+    return route.fulfill({ status: 429, body: 'Too Many Requests' })
+  })
+  await page.reload()
+  await expect.poll(() => refused).toBeGreaterThan(0)
+  await expect.poll(async () => { await page.clock.runFor(20000); return page.locator('.ticket-start').getByRole('button', { name: 'Buy' }).isEnabled() }).toBe(true)
+  await expect(page.locator('.symbol-button')).toContainText('6,000.00')
+  expect(market.requests.filter((url) => /chart\/ES(%3D|=)F/.test(url))).toEqual([])
+})
+
+test('nothing new can be opened in the daily break, though prices still trickle in', async ({ desk, market, page }) => {
+  await desk.order({ stop: 40, target: 60 })
+  // 5:05 PM in New York. Yahoo is ten minutes behind, so it is only now showing 4:55.
+  market.now = Date.parse('2026-12-22T21:55:00Z') / 1000
+  market.bars.push({ time: market.now, open: 6000, high: 6004, low: 6000, close: 6004, volume: 1 })
+  await page.clock.fastForward((market.now + 600 - NOW) * 1000)
+  await expect(desk.position.getByRole('button', { name: /^Close 1/ })).toBeDisabled()
+  await expect(page.getByTestId('open-pnl')).toHaveText('+$200')
+  await expect(desk.position).toContainText('The market is closed')
+})
+
+for (const d of [1, -1]) {
+  const side = d === 1 ? 'Buy' : 'Sell'
+  const at = (distance) => (6000 + d * distance).toLocaleString('en-US', { minimumFractionDigits: 2 })
+  const stop = (scope) => scope.getByLabel('Stop loss', { exact: true })
+
+  test(`${side}: moving a waiting order never changes what it risks`, async ({ desk }) => {
+    // Its limit is past its trigger, so it fills as the trigger trades. Only the trigger matters.
+    await desk.order({ side, type: 'Stop limit', trigger: 6000 + d * 4, entry: 6000 + d * 6, stop: 10, target: 20 })
+    await expect(stop(desk.working)).toHaveValue(at(-6))
+    await desk.fill(desk.working, 'Limit price', 6000 + d * 8)
+    await expect(stop(desk.working)).toHaveValue(at(-6))
+    await desk.fill(desk.working, 'Trigger price', 6000 + d * 5)
+    await expect(stop(desk.working)).toHaveValue(at(-5))
+    await expect(desk.working.getByLabel('Target', { exact: true })).toHaveValue(at(25))
+  })
+
+  test(`${side}: a limit moved through the market fills there with the same risk`, async ({ desk, market, page }) => {
+    await desk.order({ side, type: 'Limit', entry: 6000 - d * 10, stop: 10, target: 20 })
+    await desk.fill(desk.working, 'Limit price', 6000 + d * 5)
+    await expect(desk.position).toContainText('In at 6,000.00')
+    await expect(stop(desk.position)).toHaveValue(at(-10))
+    await expect(desk.position.getByLabel('Target', { exact: true })).toHaveValue(at(20))
+    await market.bar(6000, 6000 + (d === 1 ? 1 : 11), 6000 - (d === 1 ? 11 : 1), 6000 - d * 10)
+    await expect(page.getByTestId('result-pnl')).toHaveText('−$500')
+  })
+}

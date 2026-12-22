@@ -24,7 +24,7 @@ function Toast({ toast: t }) {
   }, [held, t, dismiss])
   return (
     <div
-      className="toast" data-tone={t.tone}
+      className="toast" data-tone={t.tone} data-fill={t.fill || undefined}
       onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}
     >
       <p className="num">{t.message}</p>

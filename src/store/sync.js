@@ -18,9 +18,10 @@ const TIMEOUT = 15000
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, v]) => v != null))
 
 /**
- * Returns { data, old } with the saved state, { data: null } for a new user, or { error }. `old` is
- * true when the rows were written by an earlier version, which kept the account list on the device;
- * pass that list in `legacy` so the two halves can be put back together.
+ * Returns { data, old, seen } with the saved state, { data: null } for a new user, or { error }. `old`
+ * is true when the rows were written by an earlier version, which kept the account list on the device;
+ * pass that list in `legacy` so the two halves can be put back together. `seen` is which version of
+ * each row this was, to hand to pushRemote.
  */
 export async function fetchRemote(userId, legacy) {
   try {
@@ -31,7 +32,9 @@ export async function fetchRemote(userId, legacy) {
     const [settings, prop, paper] = await Promise.all([read('user_settings'), read('accounts'), read('paper_accounts')])
     const error = settings.error || prop.error || paper.error
     if (error) return { error }
-    if (!settings.data && !prop.data && !paper.data) return { data: null }
+    const version = ({ data }) => (data ? data.updated_at ?? null : undefined) // undefined: no row yet
+    const seen = { user_settings: version(settings), paper_accounts: version(paper) }
+    if (!settings.data && !prop.data && !paper.data) return { data: null, seen }
 
     const s = settings.data ?? {}
     const { [WORKSPACE]: workspace, ...indicators } = s.indicators ?? {}
@@ -49,7 +52,7 @@ export async function fetchRemote(userId, legacy) {
       : { accounts: cleanAccounts(workspace.accounts), trades: cleanTrades(paper.data?.trades) }
 
     return {
-      old,
+      old, seen,
       data: defined({
         ...ledger,
         activeAccountId: workspace?.activeAccountId ?? (old ? legacy?.activeAccountId : null),
@@ -89,30 +92,66 @@ function settingsRow(userId, s) {
 function ledgerRows(userId, s) {
   const prop = summarize(s.accounts.find((a) => a.id === 'default-prop'), s.trades)
   const paper = summarize(s.accounts.find((a) => a.id === 'default-paper'), s.trades)
-  return [
-    ['paper_accounts', {
+  return {
+    paper_accounts: {
       user_id: userId, starting_balance: paper.account.startingBalance, balance: paper.balance,
       trades: s.trades, updated_at: stamp(),
-    }],
-    ['accounts', {
+    },
+    accounts: {
       user_id: userId, starting_balance: prop.account.startingBalance, balance: prop.balance,
       peak_balance: prop.peak, daily_pnl: prop.daily, updated_at: stamp(),
-    }],
-  ]
+    },
+  }
 }
 
-/** Save the settings row, the trades, or both. Resolves to true only if every write landed. */
-export async function pushRemote(userId, state, { settings, ledger }) {
-  const writes = []
-  if (settings) writes.push(['user_settings', settingsRow(userId, state)])
-  if (ledger) writes.push(...ledgerRows(userId, state))
-  try {
-    const results = await Promise.all(writes.map(([table, row]) => supabase.from(table).upsert(row).abortSignal(AbortSignal.timeout(TIMEOUT))))
-    const failed = results.find((r) => r.error)
-    if (failed) console.error('Saving failed', failed.error)
-    return !failed
-  } catch (error) {
-    console.error('Saving failed', error)
-    return false
+const TAKEN = '23505' // Postgres: a row with that key is already there
+
+/** Write a row only if it is still the one we read. Resolves to 'saved', 'changed' or 'failed'. */
+async function replace(table, row, seen) {
+  const rows = supabase.from(table)
+  let write = rows.insert(row)
+  if (seen !== undefined) {
+    write = rows.update(row).eq('user_id', row.user_id)
+    write = seen === null ? write.is('updated_at', null) : write.eq('updated_at', seen)
   }
+  const { data, error } = await write.select('user_id').abortSignal(AbortSignal.timeout(TIMEOUT))
+  if (error?.code === TAKEN) return 'changed'
+  if (error) console.error('Saving failed', error)
+  return error ? 'failed' : data?.length ? 'saved' : 'changed'
+}
+
+/**
+ * Save the settings row, the trades, or both. Resolves to { settings, trades }, each 'saved';
+ * 'changed' when another device got there first, so its work has to be read and merged before trying
+ * again; or 'failed'. `first` is for rows the current version hasn't written before: the account
+ * list has to land before the trades, or they would be read back as an earlier version's.
+ */
+export async function pushRemote(userId, state, { settings, ledger, first, seen }) {
+  const attempt = async (write) => {
+    try {
+      return await write()
+    } catch (error) {
+      console.error('Saving failed', error)
+      return 'failed'
+    }
+  }
+  const rows = ledger && ledgerRows(userId, state)
+  const saveSettings = () => attempt(() => (settings ? replace('user_settings', settingsRow(userId, state), seen.user_settings) : 'saved'))
+  const saveTrades = () => attempt(() => (ledger ? replace('paper_accounts', rows.paper_accounts, seen.paper_accounts) : 'saved'))
+
+  const result = {}
+  if (first) {
+    result.settings = await saveSettings()
+    result.trades = result.settings === 'saved' ? await saveTrades() : result.settings
+  } else [result.settings, result.trades] = await Promise.all([saveSettings(), saveTrades()])
+
+  if (ledger && result.trades === 'saved') {
+    // Only a copy of what the trades already say, so whoever writes last may win, and a failure can
+    // wait for the next save.
+    await attempt(async () => {
+      const { error } = await supabase.from('accounts').upsert(rows.accounts).abortSignal(AbortSignal.timeout(TIMEOUT))
+      if (error) throw error
+    })
+  }
+  return result
 }

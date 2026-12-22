@@ -4,7 +4,7 @@ import useDesk from '../../store/desk'
 import { SESSIONS } from '../../lib/market'
 import { etParts, formatDateKey, tradingDay } from '../../lib/time'
 import { clockLabel } from './barLabel'
-import { useMedia } from '../../lib/hooks'
+import { catchFocus, PHONE, useMedia } from '../../lib/hooks'
 import { Confirm } from '../ui/Modal'
 import Popover from '../ui/Popover'
 import { Select } from '../ui/fields'
@@ -42,8 +42,12 @@ export default function ReplayBar({ replay, seconds }) {
   const day = days.findLastIndex((d) => d.index <= index)
   const atEnd = index >= candles.length
   const nextOpen = (id) => opens.find((o) => o.id === id && o.index > index)
-  const phone = useMedia('(max-width: 760px)')
-  const leave = () => (hasOrder ? setLeaving(true) : exitReplay())
+  const phone = useMedia(PHONE)
+  const exit = () => {
+    exitReplay()
+    catchFocus(() => document.querySelector('[data-start-replay]'))
+  }
+  const leave = () => (hasOrder ? setLeaving(true) : exit())
 
   const jumps = (
     <>
@@ -88,11 +92,11 @@ export default function ReplayBar({ replay, seconds }) {
         style={{ '--done': `${(index / Math.max(1, candles.length)) * 100}%` }}
         onChange={(e) => seekReplay(Number(e.target.value))}
       />
-      <output className="replay-time num">{waiting ? 'Loading…' : atEnd ? 'End of data' : clockLabel(candles[index - 1], seconds)}</output>
+      <output className="replay-time num" aria-live={playing ? 'off' : undefined}>{waiting ? 'Loading…' : atEnd ? 'End of data' : clockLabel(candles[index - 1], seconds)}</output>
       {seconds < 86400 && (phone ? <Popover label="Jump to" button={<>Jump to<ChevronDown size={14} /></>} align="end" panelClass="jump-panel">{jumps}</Popover> : jumps)}
       <button type="button" className="btn btn-small replay-exit" aria-label="Leave replay" onClick={leave}>{phone ? 'Leave' : 'Leave replay'}</button>
       {leaving && (
-        <Confirm title="Leave replay?" action="Leave without saving" onConfirm={exitReplay} onClose={() => setLeaving(false)}>
+        <Confirm title="Leave replay?" action="Leave without saving" onConfirm={exit} onClose={() => setLeaving(false)}>
           <p>Your replay order is still on. If you leave now it’s dropped and nothing is recorded. To keep the result, close the position first.</p>
         </Confirm>
       )}

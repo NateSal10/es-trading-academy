@@ -147,7 +147,7 @@ describe('desk', () => {
     expect(useDesk.getState().amend({ entry: 90 }, quote)).toBeNull()
     expect(useDesk.getState().order).toMatchObject({ status: 'working', entry: 90, sl: 85, tp: 100 })
     expect(useDesk.getState().amend({ entry: 102 }, quote)).toBeNull()
-    expect(useDesk.getState().order).toMatchObject({ status: 'open', entry: 100, sl: 97 })
+    expect(useDesk.getState().order).toMatchObject({ status: 'open', entry: 100, sl: 95 })
   })
   it('never rewrites the entry of a trade that has filled', () => {
     enter()
@@ -213,7 +213,7 @@ describe('price proxy', () => {
   it('passes chart requests on and refuses anything else', () => {
     const query = '?interval=1m&range=5d'
     expect(upstreamUrl(`/api/yahoo/v8/finance/chart/ES%3DF${query}`)).toMatch(/^https:\/\/query1\.finance\.yahoo\.com\/v8\/finance\/chart\/ES%3DF\?interval=1m&range=5d$/)
-    for (const bad of ['/api/yahoo/v7/finance/quote', `/api/yahoo/v8/finance/chart/..%2F..%2Fx${query}`, '/api/yahoo/v8/finance/chart/ES=F?interval=1s&range=5d', `/api/yahoo/%zz${query}`]) {
+    for (const bad of ['/api/yahoo/v7/finance/quote', `/api/yahoo/v8/finance/chart/..%2F..%2Fx${query}`, '/api/yahoo/v8/finance/chart/ES=F?interval=1s&range=5d', `/api/yahoo//${query}`, `/api/yahoo/%zz${query}`]) {
       expect(upstreamUrl(bad), bad).toBeNull()
     }
   })

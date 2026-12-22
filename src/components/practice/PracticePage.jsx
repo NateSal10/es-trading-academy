@@ -12,8 +12,8 @@ import { KILL_ZONES, SESSIONS, sessionRuns } from '../../lib/market'
 import { isFuture, roundToTick, shortSymbol, tickSize } from '../../lib/instruments'
 import { signedMoney } from '../../lib/format'
 import { etParts, etToUnix } from '../../lib/time'
-import { expectedFill, profit } from '../../lib/trading/engine'
-import { isBusy, useMedia, useShortcutsOn } from '../../lib/hooks'
+import { expectedFill, moveOrder, profit } from '../../lib/trading/engine'
+import { catchFocus, isBusy, NARROW, releaseFocus, useMedia, useShortcutsOn } from '../../lib/hooks'
 import Chart from '../chart/Chart'
 import { useSummary } from '../accounts/useSummary'
 import { useDeskPrices } from './useDeskPrices'
@@ -80,20 +80,27 @@ export default function PracticePage() {
     useStore.getState().addDrawing({ symbol, ...drawing })
     useDesk.getState().setDrawTool(null)
   }, [symbol])
-  const removeDrawing = useCallback((id) => useStore.getState().removeDrawings([id]), [])
+  const removeDrawing = useCallback((id) => {
+    const gone = useStore.getState().drawings.filter((d) => d.id === id)
+    useStore.getState().removeDrawings([id])
+    toast('Drawing deleted.', { action: { label: 'Undo', run: () => useStore.getState().restoreDrawings(gone) } })
+  }, [])
   const clearDrawings = () => {
     const cleared = drawings
     useStore.getState().removeDrawings(cleared.map((d) => d.id))
     toast('Drawings cleared.', { action: { label: 'Undo', run: () => useStore.getState().restoreDrawings(cleared) } })
   }
 
-  const beginReplay = () => useDesk.getState().startReplay(feed, replayStart(feed.candles, seconds))
+  const beginReplay = () => {
+    useDesk.getState().startReplay(feed, replayStart(feed.candles, seconds))
+    catchFocus(() => document.querySelector('.replay-play'))
+  }
 
-  const phone = useMedia('(max-width: 760px)')
-  const tools = (
+  const narrow = useMedia(NARROW)
+  const tools = (close) => (
     <div className="tools" role="group" aria-label="Drawing">
       {TOOLS.map((t) => (
-        <button key={t.id} type="button" className="icon-btn" aria-label={t.label} title={t.label} aria-pressed={drawTool === t.id} onClick={() => setDrawTool(t.id)}><t.icon size={17} /></button>
+        <button key={t.id} type="button" className="icon-btn" aria-label={t.label} title={t.label} aria-pressed={drawTool === t.id} onClick={() => { setDrawTool(t.id); close?.() }}><t.icon size={17} /></button>
       ))}
       <button type="button" className="icon-btn" aria-label="Snap to candle prices" title="Snap to candle prices" aria-pressed={magnet} onClick={() => useStore.getState().toggleMagnet()}><Magnet size={17} /></button>
       {drawings.length > 0 && <button type="button" className="icon-btn" aria-label="Clear drawings" title="Clear drawings" onClick={clearDrawings}><Eraser size={17} /></button>}
@@ -105,9 +112,11 @@ export default function PracticePage() {
       <h1 className="sr-only">Practice</h1>
       <div className="toolbar">
         <SymbolMenu symbol={symbol} last={last} />
-        <Segmented className="timeframes" label="Timeframe" value={timeframe} options={FRAMES} onChange={setTimeframe} />
+        <Segmented className="timeframes" label="Timeframe" value={timeframe} options={FRAMES} onChange={(t) => { setTimeframe(t); releaseFocus() }} />
         <Layers seconds={seconds} />
-        {phone ? <Popover label="Draw" button={<>Draw<ChevronDown size={14} /></>} className="btn btn-small" panelClass="draw-panel">{tools}</Popover> : tools}
+        {narrow
+          ? <Popover label={drawTool ? `Draw: ${TOOLS.find((t) => t.id === drawTool).label.toLowerCase()} picked` : 'Draw'} button={<>Draw<ChevronDown size={14} /></>} className={`btn btn-small${drawTool ? ' btn-on' : ''}`} panelClass="draw-panel">{tools}</Popover>
+          : tools()}
         <div className="toolbar-end">
           {desk.simulated && (
             <Popover label="About simulated prices" className="tag" align="end" button={<>Simulated<span className="wide-only"> prices</span></>}>
@@ -115,7 +124,7 @@ export default function PracticePage() {
             </Popover>
           )}
           {feed.stale && !replay && <span className="tag">Reconnecting</span>}
-          {!replay && <button type="button" className="btn btn-small" disabled={!feed.candles.length} onClick={beginReplay}><Play size={14} />Replay</button>}
+          {!replay && <button type="button" className="btn btn-small" data-start-replay disabled={!feed.candles.length} onClick={beginReplay}><Play size={14} /><span className="replay-word">Replay</span></button>}
         </div>
       </div>
 
@@ -143,7 +152,9 @@ function ChartState({ feed, symbol, retry, replaying }) {
     <div className="chart-state">
       <p>{feed.missing ? `No prices found for ${shortSymbol(symbol)}. Check the ticker.` : `Prices for ${shortSymbol(symbol)} couldn’t be loaded.`}</p>
       <div className="modal-actions">
-        <button type="button" className="btn" onClick={retry}>Try again</button>
+        {feed.missing
+          ? <button type="button" className="btn" onClick={() => document.querySelector('.symbol-button')?.click()}>Change symbol</button>
+          : <button type="button" className="btn" onClick={retry}>Try again</button>}
         {replaying && <button type="button" className="btn" onClick={() => useDesk.getState().exitReplay()}>Leave replay</button>}
       </div>
     </div>
@@ -257,8 +268,8 @@ function orderLines({ order, ticket, symbol, last, dragged }) {
   if (!source || !Number.isFinite(source.sl) || !Number.isFinite(source.tp) || !Number.isFinite(source.entry)) return []
   let o = source
   if (order && dragged && !(dragged.id === 'entry' && order.status === 'open')) {
-    const by = dragged.price - order.entry
-    o = dragged.id === 'entry' ? { ...order, entry: dragged.price, sl: order.sl + by, tp: order.tp + by } : { ...order, [dragged.id]: dragged.price }
+    const patch = { [dragged.id]: dragged.price }
+    o = dragged.id === 'entry' || dragged.id === 'trigger' ? moveOrder(order, patch, last ?? order.entry) : { ...order, ...patch }
   }
   const working = o.status !== 'open'
   const verb = o.side === 'LONG' ? 'Buy' : 'Sell'

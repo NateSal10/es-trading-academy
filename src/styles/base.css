@@ -1,4 +1,5 @@
-/* Blue is up, long and profit. Red is down, short and loss. Yellow marks what is selected.
+/* Blue is up, long and profit. Red is down, short and loss. Yellow marks what is selected, and
+   nothing else. Hatching is room: how far the balance can fall before the floor ends the account.
    The pairing comes from pit trading cards, and stays readable with red-green colour blindness. */
 :root {
   --ground: #edf0f2;
@@ -17,15 +18,16 @@
   --red-paper: #fcedec;
   --red-rule: #efbfbb;
   --yellow: #f2c230;
-  --yellow-ink: #6f5200;
   --yellow-paper: #fdf5d9;
   --violet: #7b4bc4;
   --ochre: #9a5b00;
   --green: #2f9e77;
+  --room: rgb(27 36 48 / 0.24);
   --on-color: #ffffff;
   --button: #1b2430;
   --button-ink: #ffffff;
   --shadow: 0 8px 28px rgb(27 36 48 / 0.18);
+  --header: 3.375rem;
   color-scheme: light;
 }
 :root[data-theme='dark'] {
@@ -35,7 +37,7 @@
   --ink: #e8ecef;
   --ink-2: #a3afbb;
   --rule: #353f4a;
-  --rule-strong: #6c7986;
+  --rule-strong: #7f8d9b;
   --blue: #5c97ee;
   --blue-ink: #8ab4f4;
   --blue-paper: #1f2d42;
@@ -45,11 +47,11 @@
   --red-paper: #3a2629;
   --red-rule: #74403e;
   --yellow: #f2c230;
-  --yellow-ink: #f2c230;
   --yellow-paper: #37321f;
   --violet: #a07be8;
   --ochre: #c98a1e;
   --green: #2ea58f;
+  --room: rgb(232 236 239 / 0.3);
   --on-color: #11171e;
   --button: #e8ecef;
   --button-ink: #1b2430;
@@ -58,7 +60,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { height: 100%; scroll-padding-block: 64px 24px; }
+html { height: 100%; scroll-padding-block: calc(var(--header) + 10px) 24px; }
 body {
   margin: 0; min-height: 100%;
   background: var(--ground); color: var(--ink);
@@ -106,8 +108,8 @@ table { border-collapse: collapse; width: 100%; }
   display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
   border: 1px solid transparent; border-radius: 4px; background: none; color: var(--ink-2);
 }
-.icon-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
-.icon-btn[aria-pressed='true'] { background: var(--yellow); color: #1b2430; }
+.icon-btn:hover:not(:disabled, [aria-pressed='true']) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.icon-btn[aria-pressed='true'], .btn.btn-on, .btn.btn-on:hover { background: var(--yellow); color: #1b2430; }
 
 /* Fields */
 .field { display: grid; gap: 5px; min-width: 0; align-content: start; }
@@ -118,7 +120,7 @@ table { border-collapse: collapse; width: 100%; }
 }
 .input:hover, .select:hover { border-color: var(--ink-2); }
 .input:focus, .select:focus { outline: 2px solid var(--blue); outline-offset: -1px; border-color: var(--blue); }
-.input[aria-invalid='true'] { border-color: var(--red); }
+.input[aria-invalid='true'], .number[data-invalid='true'] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
 .input::placeholder { color: var(--ink-2); opacity: 0.75; }
 .select {
   appearance: none; padding-right: 28px; text-overflow: ellipsis;
@@ -129,11 +131,12 @@ table { border-collapse: collapse; width: 100%; }
 .hint { font-size: 0.8125rem; color: var(--ink-2); }
 .error { font-size: 0.8125rem; font-weight: 550; color: var(--red-ink); padding-left: 21px; position: relative; }
 .error::before { content: '!'; position: absolute; left: 0; top: 0.15em; width: 15px; height: 15px; border-radius: 50%; background: var(--red); color: var(--on-color); font-size: 0.6875rem; font-weight: 700; line-height: 15px; text-align: center; }
+.caution { font-size: 0.8125rem; font-weight: 550; padding-left: 21px; position: relative; }
+.caution::before { content: '!'; position: absolute; left: 0; top: 0.15em; width: 15px; height: 15px; border-radius: 50%; background: var(--ink); color: var(--surface); font-size: 0.6875rem; font-weight: 700; line-height: 15px; text-align: center; }
 .check-hint { margin: -5px 0 5px 26px; }
 
 .number { display: flex; border: 1px solid var(--rule-strong); border-radius: 4px; background: var(--surface); min-height: 36px; min-width: 0; }
 .number:focus-within { outline: 2px solid var(--blue); outline-offset: -1px; border-color: var(--blue); }
-.number[data-invalid='true'] { border-color: var(--red); }
 .number input { flex: 1; min-width: 0; width: 100%; border: 0; background: none; padding: 0 4px 0 10px; outline: 0; font-weight: 550; }
 .number button { width: 28px; border: 0; background: none; color: var(--ink-2); font-size: 1.0625rem; line-height: 1; padding: 0; flex: none; }
 .number button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
@@ -141,7 +144,7 @@ table { border-collapse: collapse; width: 100%; }
 .number-unit:first-child + input { padding-left: 3px; }
 .number-unit { align-self: center; padding-right: 10px; font-size: 0.8125rem; color: var(--ink-2); white-space: nowrap; }
 
-.segmented { display: flex; border: 1px solid var(--rule-strong); border-radius: 4px; overflow: hidden; background: var(--surface); }
+.segmented { display: flex; flex-wrap: wrap; border: 1px solid var(--rule-strong); border-radius: 4px; overflow: hidden; background: var(--surface); }
 .segmented button { flex: 1; min-height: 34px; padding: 4px 11px; border: 0; background: none; white-space: nowrap; color: var(--ink-2); font-weight: 500; }
 .segmented button + button { border-left: 1px solid var(--rule); }
 .segmented button:hover { color: var(--ink); }
@@ -158,6 +161,7 @@ table { border-collapse: collapse; width: 100%; }
 .popover {
   position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; width: max-content; min-width: 220px; max-width: min(360px, calc(100vw - 24px));
   background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; box-shadow: var(--shadow); padding: 14px;
+  max-height: calc(100dvh - 120px); overflow: auto; overscroll-behavior: contain;
 }
 .popover[data-align='end'] { left: auto; right: 0; }
 .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 4px; background: none; text-align: left; }
@@ -175,38 +179,43 @@ dialog { color: inherit; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .toasts { position: fixed; z-index: 60; left: 50%; bottom: 20px; transform: translateX(-50%); display: grid; gap: 8px; width: min(460px, calc(100vw - 24px)); pointer-events: none; }
-.toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; background: var(--button); color: var(--button-ink); border-radius: 5px; border-left: 6px solid var(--rule-strong); box-shadow: var(--shadow); animation: toast-in 0.16s ease-out; }
-.toast[data-tone='up'] { border-left-color: var(--blue); }
-.toast[data-tone='down'] { border-left-color: var(--red); }
-.toast[data-tone='warn'] { border-left-color: var(--yellow); }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; background: var(--button); color: var(--button-ink); border-radius: 5px; box-shadow: var(--shadow); animation: toast-in 0.16s ease-out; }
+.toast[data-tone='up']::before, .toast[data-tone='down']::before { content: ''; flex: none; width: 9px; height: 12px; background: var(--blue); }
+.toast[data-tone='down']::before { background: var(--red); }
+/* The practice page already shows what happened to an order, so there this is only read out. */
+body:has(.desk) .toast[data-fill] { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+body:has(.desk) .toast[data-fill] button { display: none; }
+body:has(.replay) .toasts { bottom: 112px; }
 .toast p { flex: 1; }
 .toast .icon-btn { color: inherit; opacity: 0.75; }
 .toast .icon-btn:hover { color: inherit; opacity: 1; background: none; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
 
 /* Tables */
-.table-scroll { overflow-x: auto; position: relative; }
+.table-scroll { overflow-x: auto; position: relative; container-type: inline-size; }
 .table th { text-align: left; font-weight: 500; font-size: 0.8125rem; color: var(--ink-2); padding: 8px 12px; border-bottom: 1px solid var(--rule-strong); white-space: nowrap; }
 .table td { padding: 8px 12px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 .table th:first-child, .table td:first-child { padding-left: 0; }
 .table th:last-child, .table td:last-child { padding-right: 0; }
+.table .c-act:last-child { text-align: right; }
+.table .c-act .icon-btn { margin-right: -8px; }
 .table .right { text-align: right; }
 .table th button { border: 0; background: none; padding: 7px 4px; margin: -7px -4px; min-height: 30px; color: inherit; font-weight: inherit; }
 .table th button:hover, .table th[aria-sort] button { color: var(--ink); }
 
-.side { display: inline-flex; align-items: center; gap: 7px; font-weight: 550; }
+.side { display: inline-flex; align-items: baseline; gap: 7px; font-weight: 550; }
 .side::before { content: ''; width: 9px; height: 12px; background: var(--blue); }
 .side[data-side='SHORT']::before { background: var(--red); }
 
-.notice { padding: 12px 14px; border-left: 6px solid var(--yellow); background: var(--yellow-paper); border-radius: 0 4px 4px 0; display: grid; gap: 8px; justify-items: start; }
+.notice { padding: 12px 14px; background: color-mix(in srgb, var(--ink) 7%, transparent); border-radius: 4px; display: grid; gap: 8px; justify-items: start; }
 .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.notice[data-tone='down'] { border-left-color: var(--red); background: var(--red-paper); }
+.notice[data-tone='down'] { background: var(--red-paper); }
 
-/* Meters */
-.meter { height: 8px; background: var(--sunken); border-radius: 2px; overflow: hidden; }
-.meter > span { display: block; height: 100%; background: var(--ink-2); }
-.meter[data-tone='up'] > span { background: var(--blue); }
-.meter[data-tone='down'] > span { background: var(--red); }
+/* Meters show what is left, and drain towards the end that stops you. */
+.meter { height: 10px; background: color-mix(in srgb, var(--ink) 9%, transparent); border-left: 3px solid var(--red); }
+.meter > span { display: block; height: 100%; border-right: 3px solid var(--ink); }
+.meter > span, .rail-cushion { background: repeating-linear-gradient(135deg, var(--room) 0 3px, transparent 3px 6px); }
+.meter[data-tone='down'], .rail-cushion[data-low='true'] { --room: var(--red); }
 
 /* SVG plots */
 .plot { position: relative; }
@@ -215,19 +224,23 @@ dialog { color: inherit; }
 .plot .plot-label { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .plot-tip { position: absolute; pointer-events: none; z-index: 5; top: 0; background: var(--button); color: var(--button-ink); padding: 6px 10px; border-radius: 4px; font-size: 0.8125rem; white-space: nowrap; }
 
-@media (max-width: 760px) {
+@media (max-width: 47.5em) {
   .wide-only { display: none !important; }
+}
+@container (max-width: 47rem) {
   /* A trade per block: what it was and what it made, then the details underneath. */
   .stack, .stack tbody { display: block; }
   .stack thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .stack tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-  .stack tbody td { order: 4; padding: 0; border: 0; font-size: 0.8125rem; color: var(--ink-2); }
+  .stack tbody td { order: 5; padding: 0; border: 0; font-size: 0.8125rem; color: var(--ink-2); }
   .stack tbody td[data-label]::before { content: attr(data-label) ' '; }
   .stack tbody .c-name { order: 1; flex: 1 0 calc(100% - 180px); font-size: 0.9375rem; color: var(--ink); }
   .stack tbody .c-main { order: 2; font-size: 0.9375rem; }
   .stack tbody .c-main.up { color: var(--blue-ink); }
   .stack tbody .c-main.down { color: var(--red-ink); }
   .stack tbody .c-act { order: 3; }
+  .stack tbody tr::before { content: ''; order: 4; flex-basis: 100%; } /* details always start a new line */
+  .stack tbody .c-none { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -239,4 +252,17 @@ dialog { color: inherit; }
   .number button { width: 36px; }
   .segmented button { min-height: 40px; }
   .check, .menu-item { min-height: 42px; }
+}
+
+/* Windows high contrast replaces every background, so say with borders and system colours what fills said. */
+@media (forced-colors: active) {
+  :is([aria-checked='true'], [aria-pressed='true'], [aria-current='true'], [aria-selected='true'], .btn-on):not(.tabs a) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  :is([aria-checked='true'], [aria-current='true'], [aria-selected='true']) :is(small, span, b, td) { color: inherit; }
+  .check input:checked { forced-color-adjust: none; background: Highlight; }
+  .check input:checked::after { border-color: HighlightText; }
+  .tabs a:not([aria-current]) { border-color: Canvas; }
+  .ticket-start button, .card, .result, .notice, .toast, .popover, .modal, .palette, .position-chip, .rail-track, .meter, .cell { border: 1px solid ButtonText; }
+  .side::before, .toast::before, .rail-cushion, .rail-tick, .rail-marker, .meter > span, .bracket-track, .bracket-track span, .chart-key::before { forced-color-adjust: none; }
+  .rail-marker, .meter > span, .bracket-now { border-color: CanvasText; background-color: CanvasText; }
+  .rail-cushion { --room: CanvasText; }
 }

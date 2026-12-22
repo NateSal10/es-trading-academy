@@ -8,7 +8,7 @@ import { FUTURES_SYMBOLS } from '../lib/instruments'
 import { newId } from '../lib/id'
 import { safeStorage } from '../lib/storage'
 import { fetchRemote, pushRemote } from './sync'
-import { adopt, clearSent, hasPending, LISTS, mergeRemote, note, noPending, SETTINGS } from './merge'
+import { adopt, clearSent, hasPending, LISTS, mergeRemote, note, noPending, SETTINGS, settle, without } from './merge'
 import { cleanAccounts, cleanDrawings, cleanTrades, migratePersisted } from './migrate'
 
 const DEFAULT_INDICATORS = { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true }
@@ -52,6 +52,10 @@ function complete(data) {
 
 const dataOf = (s) => Object.fromEntries(Object.keys(freshData()).map((key) => [key, s[key]]))
 
+const tidyPending = (saved) => Object.fromEntries(Object.entries(noPending()).map(([kind, none]) => [
+  kind, saved?.[kind] && typeof saved[kind] === 'object' ? saved[kind] : none,
+]))
+
 /** Everything on this device, as pending, for data the cloud has never seen. */
 const everything = (data) => note(noPending(), {
   settings: SETTINGS, ...Object.fromEntries(LISTS.map((kind) => [kind, data[kind].map((item) => item.id)])),
@@ -65,10 +69,12 @@ const VIEW = SETTINGS.filter((key) => key !== 'watchlist')
 
 const STORE_KEY = 'es-academy-v2'
 const RETRY = 15000
+const CLASHES = 6 // times in a row another device may beat us to a save before we wait
 let timer = null
 let running = null // the save in progress
 let again = false
 let checkedAt = 0
+let clashes = 0
 
 /** Only one tab at a time may read, merge and write. */
 const alone = (work) => (globalThis.navigator?.locks ? navigator.locks.request('tradeforge-save', work) : work())
@@ -98,7 +104,7 @@ const useStore = create(
       const round = async () => {
         const { user } = get()
         if (!user) return
-        const { data: remote, old, error } = await fetchRemote(user, get().legacy)
+        const { data: remote, old, seen, error } = await fetchRemote(user, get().legacy)
         const s = get()
         if (s.user !== user) return
         if (error) {
@@ -127,6 +133,10 @@ const useStore = create(
             const trades = s.trades.filter((t) => ids.has(t.accountId) && !remote.trades.some((r) => r.id === t.id))
             pending = note(pending, { accounts: [...ids], trades: old ? [] : trades.map((t) => t.id), settings: old ? ['watchlist', 'activeAccountId'] : [] })
           }
+          if (old && s.owner === user) {
+            // A tab still running an earlier version has saved over the account list. Ours is the real one.
+            pending = note(pending, { accounts: s.accounts.map((a) => a.id) })
+          }
           merged = mergeRemote(local, remote, pending)
         }
 
@@ -141,19 +151,38 @@ const useStore = create(
         if (!hasPending(sent)) return
 
         const touched = (kind) => Object.keys(sent[kind]).length > 0
-        const ok = await pushRemote(user, next, {
-          settings: touched('settings') || touched('accounts') || touched('drawings'),
+        const first = !remote || old
+        const result = await pushRemote(user, next, {
+          settings: first || touched('settings') || touched('accounts') || touched('drawings'),
           ledger: touched('trades') || touched('accounts'),
+          first, seen,
         })
         const after = get()
         if (after.owner !== user) return
-        if (!ok) {
+        // Each half that landed is done with, whatever became of the other. Sending it again later
+        // could undo what another device has changed in the meantime.
+        const landed = noPending()
+        if (result.settings === 'saved') Object.assign(landed, { settings: sent.settings, drawings: sent.drawings })
+        if (result.trades === 'saved') landed.trades = sent.trades
+        if (result.settings === 'saved' && result.trades === 'saved') landed.accounts = sent.accounts
+        const pending = clearSent(after.pending, landed)
+        set({ pending, settled: settle(after.settled, landed) })
+
+        const outcomes = Object.values(result)
+        const outcome = ['failed', 'changed'].find((o) => outcomes.includes(o)) ?? 'saved'
+        if (outcome === 'changed' && ++clashes < CLASHES) {
+          // Another device saved between our reading and writing. Read again, a moment later.
+          await new Promise((done) => { setTimeout(done, Math.random() * 250 * clashes) })
+          again = true
+          return
+        }
+        clashes = 0
+        if (outcome !== 'saved') {
           set({ saveState: 'error' })
           schedule(RETRY)
           return
         }
-        const pending = clearSent(after.pending, sent)
-        set({ pending, saveState: hasPending(pending) ? 'saving' : 'saved' })
+        set({ saveState: hasPending(pending) ? 'saving' : 'saved' })
         // Anything that changed while we were saving still needs another go.
         if (hasPending(pending)) again = true
       }
@@ -166,6 +195,7 @@ const useStore = create(
         owner: null,       // whose data this is; null before anyone has signed in on this device
         ready: false,      // the cloud's copy has been read, so it is safe to write
         pending: noPending(),
+        settled: noPending(), // changes saved lately, for the benefit of other tabs
         legacy: null,      // leftovers from an earlier version, until they have been saved
         saveState: 'idle', // 'idle' | 'saving' | 'saved' | 'error'
         loadError: false,
@@ -182,7 +212,7 @@ const useStore = create(
             if (parked) {
               try {
                 const { pending: unsaved, ...data } = JSON.parse(parked)
-                set({ ...complete(data), owner: userId, legacy: null, pending: { ...noPending(), ...unsaved } })
+                set({ ...complete(data), owner: userId, legacy: null, pending: tidyPending(unsaved) })
               } catch { /* unreadable, so there is nothing to bring back */ }
               safeStorage.removeItem(parkingSpot(userId))
             }
@@ -254,11 +284,18 @@ const useStore = create(
 
         // ── Trades ────────────────────────────────────────────────────────
         addTrade: (trade) => change({ trades: [trade.id] }, (s) => (
-          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, trade] }
+          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, { savedAt: new Date().toISOString(), ...trade }] }
         )),
         updateTrade: (id, patch) => change({ trades: [id] }, (s) => ({
           trades: s.trades.map((t) => (t.id === id ? { ...t, ...patch } : t)),
         })),
+        /** Undo a deletion. Returns false if the trade's account has been reset or deleted since. */
+        restoreTrade: (trade, { resetAt }) => {
+          const account = get().accounts.find((a) => a.id === trade.accountId)
+          if (!account || account.resetAt !== resetAt) return false
+          get().addTrade(trade)
+          return true
+        },
         deleteTrade: (id) => change({ trades: [id] }, (s) => ({ trades: s.trades.filter((t) => t.id !== id) })),
 
         // ── Chart ─────────────────────────────────────────────────────────
@@ -292,9 +329,9 @@ const useStore = create(
       migrate: migratePersisted,
       merge: (saved, current) => ({
         ...current, ...complete(saved),
-        owner: saved?.owner ?? null, legacy: saved?.legacy ?? null, pending: { ...noPending(), ...saved?.pending },
+        owner: saved?.owner ?? null, legacy: saved?.legacy ?? null, pending: tidyPending(saved?.pending), settled: tidyPending(saved?.settled),
       }),
-      partialize: (s) => ({ ...dataOf(s), owner: s.owner, legacy: s.legacy, pending: s.pending }),
+      partialize: (s) => ({ ...dataOf(s), owner: s.owner, legacy: s.legacy, pending: s.pending, settled: s.settled }),
     },
   ),
 )
@@ -324,10 +361,13 @@ if (typeof window !== 'undefined') {
     if (e.key !== STORE_KEY || !e.newValue || !s.user) return
     let theirs
     try { theirs = JSON.parse(e.newValue).state } catch { return }
-    if (theirs?.owner !== s.owner) return
+    if (!theirs || ![s.owner, s.user].includes(theirs.owner ?? null)) return // someone else's
     const data = complete(theirs)
-    const taken = adopt(s, s.pending, data, { ...noPending(), ...theirs.pending })
-    if (taken) useStore.setState({ ...complete({ ...dataOf(s), ...taken.data }), pending: taken.pending })
+    const settled = settle(s.settled, tidyPending(theirs.settled))
+    const pending = without(s.pending, settled) // what that tab has saved for us needn't be saved again
+    const taken = adopt(s, pending, data, tidyPending(theirs.pending), settled)
+    if (taken) useStore.setState({ ...complete({ ...dataOf(s), ...taken.data }), pending: taken.pending, settled })
+    else if (JSON.stringify([pending, settled]) !== JSON.stringify([s.pending, s.settled])) useStore.setState({ pending, settled })
     if (!taken && shared(data) === shared(s)) return
     clearTimeout(soon)
     soon = setTimeout(catchUp, 1500)

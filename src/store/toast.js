@@ -10,11 +10,12 @@ export const useToasts = create((set) => ({
   dropActions: () => set((s) => ({ toasts: s.toasts.filter((t) => !t.action) })),
 }))
 
-/** Show a short message. `tone` is 'info', 'up', 'down' or 'warn'. Ones with a button stay longer. */
-export function toast(message, { tone = 'info', action = null, ms = action ? 20000 : 5000 } = {}) {
+/** Show a short message. `tone` is 'info', 'up', 'down' or 'warn'. Ones with a button stay longer.
+ * `fill` marks news of an order, which the practice page already shows, so there it is only read out. */
+export function toast(message, { tone = 'info', action = null, fill = false, ms = action ? 20000 : 5000 } = {}) {
   const id = next++
   useToasts.setState((s) => ({
-    toasts: [...s.toasts.filter((t) => t.action || t.message !== message), { id, message, tone, action, ms }].slice(-3),
+    toasts: [...s.toasts.filter((t) => t.action || t.message !== message), { id, message, tone, action, fill, ms }].slice(-3),
   }))
   return id
 }

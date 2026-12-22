@@ -24,9 +24,13 @@ export function normalizeTrade(t) {
   const pnl = cents(t.pnl)
   const r = t.r == null ? NaN : Number(t.r)
   const number = (n) => (n == null || !Number.isFinite(Number(n)) ? undefined : Number(n))
+  // Earlier versions filed trades by type as well as by account. Dropping the type here is also what
+  // tells their trades from ours if a tab still running one of them writes over our account list.
+  const { accountType, ...rest } = t
   return {
-    ...t,
-    id: t.id ?? newId(),
+    ...rest,
+    ...(accountType && { oldType: accountType }),
+    id: String(t.id),
     symbol: typeof t.symbol === 'string' ? t.symbol : 'ES=F',
     side: t.side === 'SHORT' ? 'SHORT' : 'LONG',
     entry: number(t.entry),
@@ -35,7 +39,7 @@ export function normalizeTrade(t) {
     pnl,
     // Hand-closed losers used to be saved with a positive R.
     r: Number.isFinite(r) ? Math.sign(pnl) * Math.abs(r) : undefined,
-    accountId: t.accountId ?? (t.accountType === 'paper' ? 'default-paper' : 'default-prop'),
+    accountId: t.accountId ?? (accountType === 'paper' ? 'default-paper' : 'default-prop'),
     date: validDate(t),
   }
 }
@@ -53,7 +57,18 @@ export function normalizeAccount(a) {
   }
 }
 
-export const cleanTrades = (list) => cleanList(list, normalizeTrade)
+/** Trades with no id of their own need the same one every time they are read, or they can't be deleted. */
+function named(list) {
+  const seen = new Map()
+  return list.filter(isRecord).map((t) => {
+    if (t.id != null) return t
+    const key = ['old', t.date ?? t.closedAt, t.symbol, t.entry, t.exit ?? t.closePrice, t.pnl].join('-')
+    const nth = seen.get(key) ?? 0
+    seen.set(key, nth + 1)
+    return { ...t, id: nth ? `${key}-${nth}` : key }
+  })
+}
+export const cleanTrades = (list) => cleanList(Array.isArray(list) ? named(list) : [], normalizeTrade)
 export const cleanAccounts = (list) => cleanList(list, normalizeAccount)
 export const cleanDrawings = (list) => cleanList(list, (d) => {
   const { color, ...rest } = d // eslint-disable-line no-unused-vars
@@ -71,7 +86,7 @@ export function adoptOrphans(accounts, trades, known = []) {
     if (ids.has(t.accountId)) continue
     ids.add(t.accountId)
     out.push(known.find((a) => a.id === t.accountId) ?? normalizeAccount({
-      id: t.accountId, name: 'Recovered account', type: t.accountType === 'paper' ? 'paper' : 'prop', recovered: true,
+      id: t.accountId, name: 'Recovered account', type: (t.oldType ?? t.accountType) === 'paper' ? 'paper' : 'prop', recovered: true,
     }))
   }
   return out
@@ -80,10 +95,13 @@ export function adoptOrphans(accounts, trades, known = []) {
 /**
  * Accounts from the old split between `account`, `paperAccount` and `namedAccounts`. The old prop
  * and paper balances also absorbed trades made on every custom account of the same type, so those
- * are taken back out here.
+ * are taken back out here. Trades with no type were saved by the current version, which counts each
+ * on its own account only.
  */
 export function ledgerFromLegacy({ account, paperAccount, namedAccounts }) {
   const trades = cleanTrades(paperAccount?.trades)
+  const raw = Array.isArray(paperAccount?.trades) ? paperAccount.trades.filter(isRecord) : []
+  const typeOf = new Map(raw.filter((t) => t.id != null).map((t) => [String(t.id), t.accountType]))
   const sum = (list) => list.reduce((total, t) => total + t.pnl, 0)
   const accounts = defaultAccounts()
 
@@ -91,7 +109,7 @@ export function ledgerFromLegacy({ account, paperAccount, namedAccounts }) {
     if (!saved) return
     const target = accounts[index]
     const startingBalance = Number(saved.startingBalance) || target.startingBalance
-    const typed = trades.filter((t) => (t.accountType ?? 'prop') === type)
+    const typed = trades.filter((t) => (typeOf.get(t.id) ? typeOf.get(t.id) === type : t.oldType && !typeOf.has(t.id) ? t.oldType === type : t.accountId === target.id))
     const peak = Number(saved.peakBalance)
     accounts[index] = {
       ...makeAccount({ ...target, rules: null, startingBalance }),

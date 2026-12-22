@@ -311,6 +311,8 @@ export default function Chart({
       if (e.button || e.touches?.length > 1) return
       const p = point(e)
       if (!inPlot(p)) return
+      // Pressing on the chart leaves whatever field was being typed in.
+      if (document.activeElement?.matches('input, select')) document.activeElement.blur()
       const { tool: active, onDraw: finish, onDrawingChange: change } = latest.current
       const reach = e.type === 'touchstart' ? 16 : GRAB
 
@@ -336,7 +338,7 @@ export default function Chart({
         let last = null
         drag(e, (q) => {
           last = series.coordinateToPrice(q[1])
-          setDragLabel({ id: line.id, y: q[1] })
+          setDragLabel({ id: line.id, y: q[1] + node.offsetTop })
           latest.current.onLineDrag?.(line.id, last)
         }, () => {
           setDragLabel(null)
@@ -381,8 +383,9 @@ export default function Chart({
     }
   }, [api])
 
+  const selectedDrawing = !!drawings?.some((d) => d.id === selected)
   useEffect(() => {
-    if (!selected) return
+    if (!selectedDrawing) return // it may belong to another symbol's chart
     const onKey = (e) => {
       if (e.target.closest?.('input, select, textarea')) return
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); onDrawingRemove(selected); setSelected(null) }
@@ -390,14 +393,13 @@ export default function Chart({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selected, onDrawingRemove])
+  }, [selected, selectedDrawing, onDrawingRemove])
 
   // ── Readout ──────────────────────────────────────────────────────────────
   const hovered = useMemo(() => (hover == null ? -1 : bars.findLastIndex((b) => b.time <= hover)), [hover, bars])
   const index = hovered >= 0 ? hovered : candles.length - 1
   const bar = candles[index]
   const change = bar && index > 0 ? bar.close - candles[index - 1].close : null
-  const selectedDrawing = drawings?.some((d) => d.id === selected)
 
   return (
     <div className="chart" data-cursor={cursor ?? undefined}>

@@ -72,7 +72,7 @@ export default function RuleBuilder({ rules, problems, onChange }) {
                 <Select label="Rule" hideLabel value={c.type} onChange={(type) => set({ conditions: conditions.map((x) => (x.id === c.id ? { ...makeCondition(type), id: c.id, join: c.join } : x)) })} options={TYPES} />
                 <button type="button" className="icon-btn" aria-label={`Remove rule ${i + 1}`} disabled={conditions.length === 1} onClick={() => set({ conditions: conditions.filter((x) => x.id !== c.id) })}><X size={17} /></button>
               </div>
-              <div className="rule-fields"><Fields c={c} set={(patch) => edit(c.id, patch)} /></div>
+              <div className="rule-fields" data-type={c.type}><Fields c={c} set={(patch) => edit(c.id, patch)} /></div>
               {problems.conditions[c.id] ? <p className="error" role="alert">{problems.conditions[c.id]}</p> : NOTES[c.type] && <p className="hint">{NOTES[c.type]}</p>}
             </li>
           ))}

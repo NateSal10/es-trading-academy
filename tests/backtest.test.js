@@ -7,6 +7,7 @@ import { ema, rsi, sma, vwap } from '../src/lib/indicators'
 import { simCandles } from '../src/data/simData'
 import { fairValueGaps, liquidityLevels, openingBoxes, orderBlocks } from '../src/lib/chart/zones'
 import { Timeline } from '../src/lib/chart/timeline'
+import { dragDrawing, Layer } from '../src/lib/chart/layer'
 
 const START = Date.parse('2026-12-22T13:00:00Z') / 1000 // 8:00 AM ET
 const bars = (list, step = 300, start = START) => list.map(([open, high, low, close], i) => ({ time: start + i * step, open, high, low, close, volume: 10 }))
@@ -87,7 +88,29 @@ describe('break and retest', () => {
   })
 })
 
+describe('drawings on another timeframe', () => {
+  const layer = new Layer(() => {})
+  // The chart library answers 0 for anything but a whole bar.
+  layer.chart = { timeScale: () => ({ logicalToCoordinate: (i) => (Number.isInteger(i) ? 100 + i * 10 : 0) }) }
+  layer.series = { priceToCoordinate: (p) => p }
+  layer.timeline = new Timeline([0, 300, 600, 900], 300)
+  it('places a time between two candles between them', () => {
+    expect([0, 150, 300, 540].map(layer.scale.x)).toEqual([100, 105, 110, 118])
+  })
+  it('keeps its times when moved straight up', () => {
+    const at = (x, y) => ({ time: layer.timeline.timeAt((x - 100) / 10), price: y })
+    const line = { type: 'line', p1: { time: 60, price: 1 }, p2: { time: 540, price: 2 } }
+    expect(dragDrawing(line, 'move', [105, 0], [106, 5], layer.scale, at)).toEqual({ p1: { time: 60, price: 6 }, p2: { time: 540, price: 7 } })
+    expect(dragDrawing(line, 'move', [105, 0], [115, 0], layer.scale, at).p2.time).toBe(900)
+  })
+})
+
 describe('time ranges around the end of a session', () => {
+  it('leaves out a window that had already begun when prices start', () => {
+    const clock = [['08:05', 485], ['08:10', 490], ['08:15', 495]].map(([, minutes], i) => ({ minutes, day: 'd', local: minutes * 60 + i }))
+    expect(windowRanges(clock, bars(flat(3)), '08:00', '08:15').ranges).toEqual([])
+    expect(windowRanges(clock, bars(flat(3)), '08:05', '08:15').ranges).toHaveLength(1)
+  })
   const clockOf = (c) => c.map((b) => ({ minutes: etParts(b.time).minutes, day: tradingDay(b.time), local: b.time + etOffset(b.time) }))
   // Hourly candles, 3 PM to 9 PM ET with the 5 PM break left out. Each one's high is its hour.
   const hours = (list) => list.map((h) => ({ time: etToUnix('2026-12-22', h * 60), open: 1, high: h, low: h - 1, close: 1 }))
@@ -213,6 +236,14 @@ describe('stops and targets', () => {
   })
   it('don’t matter to break and retest, which sets its own', () => {
     expect(checkRules(rules({ stop: NaN, conditions: [cond('break_retest')] }), 300).ok).toBe(true)
+  })
+  it('also don’t matter when the other rules only narrow a break and retest', () => {
+    const mix = (join, first) => checkRules(rules({ stop: NaN, conditions: first ? [cond('time_window'), cond('break_retest', { join })] : [cond('break_retest'), cond('time_window', { join })] }), 300).ok
+    expect([mix('AND'), mix('AND', true), mix('OR'), mix('OR', true)]).toEqual([true, true, false, false])
+  })
+  it('asks for a time window a candle can open in', () => {
+    const ok = (start, end, seconds) => checkRules(rules({ direction: 'LONG', conditions: [cond('time_window', { start, end })] }), seconds).ok
+    expect([ok('09:30', '10:00', 3600), ok('09:30', '10:01', 3600), ok('09:00', '09:10', 3600), ok('09:30', '09:31', 60), ok('23:30', '00:30', 3600)]).toEqual([false, true, true, true, true])
   })
   it('two break and retest rules can only be joined with or', () => {
     const pair = (join) => checkRules(rules({ conditions: [cond('break_retest'), cond('break_retest', { join })] }), 300).ok

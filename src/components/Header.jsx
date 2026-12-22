@@ -7,6 +7,7 @@ import { setTheme, useThemeChoice } from '../lib/theme'
 import { useBalances } from './accounts/useSummary'
 import { useOpenProfit } from './practice/useOpenProfit'
 import useStore from '../store'
+import { safeStorage } from '../lib/storage'
 import useDesk from '../store/desk'
 import Popover from './ui/Popover'
 import { Check, Segmented } from './ui/fields'
@@ -89,7 +90,7 @@ export default function Header({ tab, email, onSignOut, onManageAccounts }) {
         <Popover label="Menu" className="icon-btn" align="end" button={<Menu size={20} />}>
           {(close) => (
             <>
-              <p className="save-state small quiet" data-testid="save-state">{email}<br />{SAVE_TEXT[saveState]}</p>
+              <p className="save-state small quiet" data-testid="save-state">{email}<br />{saveState === 'error' && safeStorage.full ? 'Couldn’t save, and this browser’s storage is full. Keep this tab open until it can.' : SAVE_TEXT[saveState]}</p>
               <div className="menu-divider" />
               <Segmented
                 label="Appearance" value={theme} onChange={setTheme}

@@ -9,7 +9,7 @@ import { FUTURES, shortSymbol } from '../../lib/instruments'
 import { checkRules, restoreRules, tidyPoints } from '../../lib/backtest/rules'
 import { runBacktest } from '../../lib/backtest/run'
 import { duration, money, percent, plural, price, rMultiple, signed, signedMoney, tone } from '../../lib/format'
-import { reveal } from '../../lib/hooks'
+import { NARROW, reveal } from '../../lib/hooks'
 import { formatDay } from '../../lib/time'
 import Chart from '../chart/Chart'
 import LinePlot from '../ui/LinePlot'
@@ -20,13 +20,15 @@ import Trades from './Trades'
 const SYMBOLS = Object.entries(FUTURES).map(([value, f]) => ({ value, label: f.root }))
 const FRAMES = ['1m', '5m', '15m', '30m', '1h'].map((t) => ({ value: t, label: t }))
 
-// Kept while you look at another tab.
+// Kept while the same person looks at another tab.
 let lastRun = null
+const myLastRun = () => (lastRun?.user === useStore.getState().user ? lastRun : null)
+const withoutIds = (rules) => JSON.stringify(rules, (key, value) => (key === 'id' ? undefined : value))
 
 export default function BacktestPage() {
   const saved = useStore((s) => s.rules)
   const [rules, setRules] = useState(() => restoreRules(saved))
-  const [result, setResult] = useState(lastRun)
+  const [result, setResult] = useState(myLastRun)
   const results = useRef(null)
   const { seconds } = TIMEFRAMES[rules.timeframe]
   const feed = useFeed(rules.symbol, rules.timeframe)
@@ -40,11 +42,11 @@ export default function BacktestPage() {
   }
 
   const run = () => {
-    lastRun = { ...runBacktest(feed.candles, rules), source: feed.source }
+    lastRun = { ...runBacktest(feed.candles, rules), source: feed.source, user: useStore.getState().user }
     setResult(lastRun)
-    if (window.matchMedia('(max-width: 960px)').matches) requestAnimationFrame(() => reveal(results.current, 'start'))
+    if (window.matchMedia(NARROW).matches) requestAnimationFrame(() => reveal(results.current, 'start'))
   }
-  const stale = result && JSON.stringify(result.rules) !== JSON.stringify(rules)
+  const stale = result && withoutIds(result.rules) !== withoutIds(rules)
 
   return (
     <main className="page backtest">

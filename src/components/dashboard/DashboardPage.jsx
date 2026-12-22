@@ -24,6 +24,11 @@ export default function DashboardPage() {
     { x: 0, value: start, title: 'Start' },
     ...equity.map((p, i) => ({ x: i + 1, value: p.balance, title: `${signedMoney(p.pnl)}, ${formatDay(Date.parse(p.date) / 1000)}` })),
   ], [equity, start])
+  const floor = useMemo(() => {
+    if (!limits) return null
+    const { maxDrawdown } = account.rules
+    return [Math.max(account.startingBalance, account.peakFloor || 0, start), ...equity.map((p) => p.peak)].map((peak) => peak - maxDrawdown)
+  }, [account, limits, equity, start])
   const days = useMemo(() => Object.entries(daily).sort().slice(-30).map(([d, pnl]) => ({ day: d, pnl })), [daily])
   const newest = useMemo(() => [...trades].reverse(), [trades])
 
@@ -61,7 +66,7 @@ export default function DashboardPage() {
                 <div className="block-head"><h2>Balance</h2><b className={`num ${tone(net)}`}>{signedMoney(net)}</b></div>
                 <LinePlot
                   points={points} start={start} label={`Balance after each of ${trades.length} trades, now ${money(balance)}`}
-                  lines={prop ? [{ value: limits.floor, label: 'Floor', tone: 'red' }, ...(limits.passed ? [] : [{ value: limits.target, label: 'Target', tone: 'blue' }])] : []}
+                  floor={floor} lines={prop && !limits.passed ? [{ value: limits.target, label: 'Target', tone: 'blue' }] : []}
                 />
               </section>
               <section>
@@ -118,7 +123,7 @@ function Stats({ summary: s }) {
       <h2>Record</h2>
       <dl className="record-lead num">
         <div><dt>Won</dt><dd>{percent(s.winRate)}</dd><dd className="small quiet">{s.wins} won, {s.losses} lost{s.breakeven ? `, ${s.breakeven} even` : ''}</dd></div>
-        <div><dt>For each $1 lost</dt><dd>{s.profitFactor === Infinity ? 'No losses' : money(s.profitFactor, { cents: true })}</dd><dd className="small quiet">won back, also called profit factor</dd></div>
+        <div><dt>Profit factor</dt><dd>{s.profitFactor === Infinity ? 'No losses' : money(s.profitFactor, { cents: true })}</dd><dd className="small quiet">won for each $1 lost</dd></div>
         <div><dt>Average result</dt><dd>{rMultiple(s.averageR)}</dd><dd className="small quiet">where 1R is what you risked</dd></div>
       </dl>
       <dl className="record-rows num">

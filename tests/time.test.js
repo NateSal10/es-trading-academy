@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { etParts, etToUnix, tradingDay } from '../src/lib/time'
 import { marketStatus, sessionRuns, SESSIONS } from '../src/lib/market'
+import { withLatest } from '../src/lib/feed/live'
 import { frontMonth } from '../src/lib/feed/contract'
 import { aggregate, mergeCandles, parseYahoo } from '../src/lib/feed/candles'
 import { simCandles } from '../src/data/simData'
@@ -71,7 +72,19 @@ describe('candles', () => {
       { time: t + 300, open: 2, high: 4, low: 2, close: 3, volume: 1 },
     ])
   })
+  it('starts hourly stock candles on the half hour, as the exchange does', () => {
+    const t = at('2026-12-22T14:30:00Z') // 9:30 AM
+    const stamps = [t, t + 3600, t + 7200 + 2823] // the newest is stamped with its last trade
+    const row = [1, 2, 3]
+    const data = { chart: { result: [{ timestamp: stamps, indicators: { quote: [{ open: row, high: row, low: row, close: row, volume: row }] } }] } }
+    expect(parseYahoo(data, 3600, false).map((c) => c.time)).toEqual([t, t + 3600, t + 7200])
+    expect(parseYahoo(data, 3600, true)[0].time).toBe(t - 1800)
+    const minute = (i, p) => ({ time: t + i * 60, open: p, high: p, low: p, close: p, volume: 1 })
+    const live = withLatest([{ ...minute(0, 5), low: 1 }], [minute(0, 5), minute(59, 6), minute(60, 7), minute(100, 8)], 3600, false)
+    expect(live.map((c) => [c.time, c.open, c.low, c.close])).toEqual([[t, 5, 1, 6], [t + 3600, 7, 7, 8]])
+  })
   it('survives an empty or broken response', () => {
+    expect(parseYahoo({ chart: { result: [{ timestamp: 5, indicators: { quote: [{}] } }] } }, 60)).toBeNull()
     expect(parseYahoo({}, 60)).toBeNull()
     expect(parseYahoo({ chart: { result: null, error: {} } }, 60)).toBeNull()
   })

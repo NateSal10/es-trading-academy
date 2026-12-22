@@ -7,6 +7,7 @@ import { Segmented } from '../ui/fields'
 
 export default function Result({ trade }) {
   const outcome = trade.pnl > 0 ? 'win' : trade.pnl < 0 ? 'loss' : 'even'
+  const learning = useStore((s) => s.trades.length <= 5)
   return (
     <section className="result" data-outcome={outcome} tabIndex={-1} data-focus data-testid="trade-result" aria-label="Trade result">
       <h2>{REASONS[trade.reason]}</h2>
@@ -15,7 +16,8 @@ export default function Result({ trade }) {
         <span className="num">{rMultiple(trade.r)}</span>
       </div>
       <p className="num quiet">{trade.side === 'LONG' ? 'Long' : 'Short'} {trade.contracts} {shortSymbol(trade.symbol)}, in at {price(trade.entry)}, out at {price(trade.exit)}</p>
-      <p className="small quiet">1R is what you had at risk when you got in.{trade.simulated && ' This trade was on simulated prices.'}</p>
+      {learning && <p className="small quiet">1R is what you had at risk when you got in.</p>}
+      {trade.simulated && <p className="small quiet">This trade was on simulated prices.</p>}
       <div className="field">
         <span className="label">How well did you follow your plan?</span>
         <Segmented

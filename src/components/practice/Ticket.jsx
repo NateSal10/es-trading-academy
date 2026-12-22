@@ -4,7 +4,7 @@ import { maxSize } from '../../lib/trading/account'
 import { checkOrder, expectedFill, ORDER_TYPES } from '../../lib/trading/engine'
 import { isFuture, pointValue, roundToTick, shortSymbol, tickSize } from '../../lib/instruments'
 import { money, price } from '../../lib/format'
-import { reveal, useShortcutsOn } from '../../lib/hooks'
+import { PHONE, reveal, useShortcutsOn } from '../../lib/hooks'
 import { Check, NumberField, Segmented } from '../ui/fields'
 
 const TYPES = Object.entries(ORDER_TYPES).map(([value, t]) => ({ value, label: t.label, title: t.hint }))
@@ -25,7 +25,7 @@ export default function Ticket({ desk, summary }) {
     setRejected(null)
     setSide(side, last)
     // On a phone the ticket opens below the chart, so bring it into view.
-    if (window.matchMedia('(max-width: 760px)').matches) requestAnimationFrame(() => reveal(document.querySelector('.card')))
+    if (window.matchMedia(PHONE).matches) requestAnimationFrame(() => reveal(document.querySelector('.card')))
   }
 
   if (!ticket.side) {
@@ -80,8 +80,8 @@ export default function Ticket({ desk, summary }) {
       <div className="card-body">
         <Segmented label="Order type" value={type} options={TYPES} onChange={(t) => { setRejected(null); setType(t, last) }} />
         <p className="small quiet card-hint">{ORDER_TYPES[type].hint}</p>
-        {type === 'stop_limit' && <NumberField label="Trigger price" value={ticket.trigger} onChange={set('trigger')} onCommit={snap('trigger')} step={tick} min={tick} error={says('trigger')} />}
-        {type !== 'market' && <NumberField label={type === 'stop' ? 'Stop price' : 'Limit price'} value={ticket.entry} onChange={set('entry')} onCommit={snap('entry')} step={tick} min={tick} error={says('entry')} />}
+        {type === 'stop_limit' && <NumberField label="Trigger price" asPrice value={ticket.trigger} onChange={set('trigger')} onCommit={snap('trigger')} step={tick} min={tick} error={says('trigger')} />}
+        {type !== 'market' && <NumberField label={type === 'stop' ? 'Stop price' : 'Limit price'} asPrice value={ticket.entry} onChange={set('entry')} onCommit={snap('entry')} step={tick} min={tick} error={says('entry')} />}
         <NumberField label={futures ? 'Contracts' : 'Shares'} value={contracts} onChange={set('contracts')} min={1} max={limit} digits={0} error={says('contracts')} />
         <div className="card-pair">
           <NumberField label="Stop loss" value={ticket.stop} onChange={set('stop')} onCommit={snap('stop', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('stop')} hint={risk != null ? `${price(draft.sl)}, ${money(risk, { cents: false })}` : ' '} />
@@ -92,7 +92,7 @@ export default function Ticket({ desk, summary }) {
 
         {risk > 0 && reward > 0 && <p className="card-line num">Risk {money(risk, { cents: false })} to make {money(reward, { cents: false })}, {+(reward / risk).toFixed(1)} to 1</p>}
         {elsewhere && <p className="error" role="alert">{elsewhere}</p>}
-        {heavy && <p className="error">This risks more than the {money(left)} you have left.</p>}
+        {heavy && <p className="caution">This risks more than the {money(left)} you have left{left < summary.limits.drawdownLeft ? ' today' : ''}.</p>}
         <button className="btn btn-wide card-send" disabled={!!problem || !!blocked}>
           {long ? 'Buy' : 'Sell'} {Number.isFinite(contracts) ? contracts : ''} {shortSymbol(symbol)} {type === 'market' ? 'now' : `at ${price(ticket.entry)}`}
         </button>

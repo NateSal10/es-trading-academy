@@ -47,6 +47,16 @@ export function expectedFill({ type, side, entry, trigger, triggered, status }, 
   return entry
 }
 
+/**
+ * A waiting order with its price or trigger moved. The stop and target keep their distance from where
+ * it should fill, so moving an order never changes what it risks.
+ */
+export function moveOrder(order, patch, last) {
+  const moved = { ...order, ...patch }
+  const by = expectedFill(moved, last) - expectedFill(order, last)
+  return { ...moved, sl: roundToTick(order.sl + by, order.symbol), tp: roundToTick(order.tp + by, order.symbol) }
+}
+
 /** First thing wrong with an order, as { field, message }, or null when it is good to send. */
 export function checkOrder(order, last) {
   const { side, type, entry, trigger, sl, tp, contracts, trail, symbol } = order

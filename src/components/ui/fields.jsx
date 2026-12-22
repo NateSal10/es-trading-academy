@@ -1,7 +1,9 @@
 import { useId, useRef, useState } from 'react'
+import { price } from '../../lib/format'
 
-const show = (value, grouped) => {
+const show = (value, grouped, asPrice) => {
   if (value == null || Number.isNaN(value)) return ''
+  if (asPrice) return price(value)
   return grouped ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(value)
 }
 
@@ -10,7 +12,7 @@ const show = (value, grouped) => {
  * can say what is wrong instead of silently using an old value. `error` is shown under the field;
  * `invalid` marks it when the message is somewhere else.
  */
-export function NumberField({ label, value, onChange, step = 1, min, max, unit, invalid, error, hint, digits = 2, disabled, onCommit }) {
+export function NumberField({ label, value, onChange, step = 1, min, max, unit, invalid, error, hint, digits = 2, disabled, onCommit, asPrice }) {
   const [text, setText] = useState(null)
   const id = useId()
   const dollars = unit === '$'
@@ -30,7 +32,7 @@ export function NumberField({ label, value, onChange, step = 1, min, max, unit, 
         {dollars && <span className="number-unit" aria-hidden="true">$</span>}
         <input
           id={id} className="num" type="text" inputMode="decimal" autoComplete="off" disabled={disabled}
-          value={text ?? show(value, dollars)} aria-invalid={wrong}
+          value={text ?? show(value, dollars, asPrice)} aria-invalid={wrong}
           aria-describedby={[error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined}
           onFocus={(e) => e.target.select()}
           onChange={(e) => {

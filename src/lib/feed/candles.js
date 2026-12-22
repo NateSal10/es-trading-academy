@@ -13,8 +13,9 @@ export const TIMEFRAMES = {
 
 export const TIMEFRAME_KEYS = Object.keys(TIMEFRAMES)
 
-/** Start time of the 4-hour bucket holding `ts`: blocks run from 6 PM ET for futures, 9:30 AM for stocks. */
-function bucketStart(ts, seconds, futures) {
+/** Start time of the candle holding `ts`. Hours run from 6 PM ET for futures and 9:30 AM for stocks. */
+export function candleStart(ts, seconds, futures) {
+  if (seconds <= 1800) return Math.floor(ts / seconds) * seconds
   const { date, minutes } = etParts(ts)
   const anchor = futures ? SESSION_START : 9 * 60 + 30
   const size = seconds / 60
@@ -29,7 +30,7 @@ export function aggregate(candles, seconds, futures = true) {
   const out = []
   let key = null
   for (const c of candles) {
-    const start = bucketStart(c.time, seconds, futures)
+    const start = candleStart(c.time, seconds, futures)
     if (start !== key) {
       key = start
       out.push({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0 })
@@ -58,10 +59,10 @@ export function mergeCandles(existing, fresh) {
 const clean = (p) => (p == null ? null : +p.toFixed(Math.abs(p) < 1 ? 4 : 2))
 
 /** Read Yahoo's chart payload into clean ascending candles, or null if there is nothing usable. */
-export function parseYahoo(data, seconds) {
+export function parseYahoo(data, seconds, futures = true) {
   const result = data?.chart?.result?.[0]
   const quote = result?.indicators?.quote?.[0]
-  if (!result?.timestamp || !quote) return null
+  if (!Array.isArray(result?.timestamp) || !quote) return null
   const rows = []
   result.timestamp.forEach((time, i) => {
     const [open, high, low, close] = ['open', 'high', 'low', 'close'].map((k) => clean(quote[k]?.[i]))
@@ -73,7 +74,7 @@ export function parseYahoo(data, seconds) {
   // or every poll would add another partial candle.
   const out = []
   for (const row of rows) {
-    const time = seconds < 86400 ? Math.floor(row.time / seconds) * seconds : etToUnix(barDay(row.time))
+    const time = seconds < 86400 ? candleStart(row.time, seconds, futures) : etToUnix(barDay(row.time))
     const last = out[out.length - 1]
     const sameBar = last && time <= last.time
     if (sameBar) {

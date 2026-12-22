@@ -14,7 +14,7 @@ function OrderPrice({ label, field, order, desk, hint }) {
   const step = tickSize(order.symbol)
   return (
     <NumberField
-      label={label} value={draft ?? order[field]} step={step} min={step} hint={hint} error={problem} disabled={!!desk.blocked}
+      label={label} asPrice value={draft ?? order[field]} step={step} min={step} hint={hint} error={problem} disabled={!!desk.blocked}
       onChange={(n) => { setDraft(n); setProblem(null) }}
       onCommit={(n) => {
         setDraft(null)
@@ -52,7 +52,7 @@ export default function Position({ order, desk, warning }) {
             <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
           </div>
           <Trail order={order} desk={desk} />
-          {desk.blocked && <p className="notice">{desk.blocked}</p>}
+          {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
           <button type="button" className="btn btn-wide" onClick={cancelOrder}>Cancel order</button>
         </div>
       </section>
@@ -73,14 +73,14 @@ export default function Position({ order, desk, warning }) {
         </div>
         {warning && <p className="error" role="alert">{warning}</p>}
         <Bracket order={order} last={last} />
-        <p className="small quiet card-hint num">In at {price(order.entry)}, {formatDateTime(order.filledAt)}</p>
+        <p className="small quiet card-hint num">In at {price(order.entry)}, {formatDateTime(order.filledAt + (order.mode === 'replay' ? desk.seconds : 0))}</p>
         <div className="card-pair">
           <OrderPrice label="Stop loss" field="sl" order={order} desk={desk} hint={dollars(order.sl)} />
           <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
         </div>
         <Trail order={order} desk={desk} />
         {canProtect && !desk.blocked && <button type="button" className="btn btn-wide" onClick={() => amend({ sl: order.entry }, desk)}>Move stop to entry</button>}
-        {desk.blocked && <p className="notice">{desk.blocked}</p>}
+        {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
         {last == null
           ? <button type="button" className="btn btn-wide" onClick={() => setDropping(true)}>Drop this trade</button>
           : (

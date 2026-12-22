@@ -22,6 +22,15 @@ const badWindow = (c) => {
   if (Number.isNaN(start) || Number.isNaN(end)) return 'Enter both times.'
   return start === end ? 'The two times need to be different.' : null
 }
+// Trades are entered as a candle opens, so one has to open inside the window.
+const noCandleOpens = (c, seconds) => {
+  const problem = badWindow(c)
+  if (problem || !seconds) return problem
+  const bar = seconds / 60
+  const start = toMinutes(c.start)
+  const length = (toMinutes(c.end) - start + 1440) % 1440
+  return (bar - (start % bar)) % bar < length ? null : `No ${bar >= 60 ? `${bar / 60}-hour` : `${bar}-minute`} candle opens in this window. Widen it or use smaller candles.`
+}
 const whole = (n, min, max) => Number.isInteger(n) && n >= min && n <= max
 // A range can only be measured when candles start and end on its edges.
 const badRange = (c, seconds) => {
@@ -65,7 +74,7 @@ export const CONDITIONS = {
     label: 'Time of day',
     defaults: { start: '09:30', end: '11:00' },
     text: (c) => `Between ${span(c)}`,
-    problem: badWindow,
+    problem: noCandleOpens,
   },
   range_time: {
     label: 'Inside a time range',
@@ -86,7 +95,7 @@ export const CONDITIONS = {
     label: 'Break and retest',
     defaults: { start: '08:00', end: '08:15', reward: 3 },
     text: (c) => `Price breaks the ${span(c)} range and comes back to its middle, for ${c.reward} to 1`,
-    problem: (c, seconds) => badRange(c, seconds) ?? (c.reward > 0 && c.reward <= 20 ? null : 'Use a reward from 0.5 to 20.'),
+    problem: (c, seconds) => badRange(c, seconds) ?? (c.reward >= 0.5 && c.reward <= 20 ? null : 'Use a reward from 0.5 to 20.'),
     directional: true, // picks its own side from the breakout, plus its own stop and target
   },
 }
@@ -109,8 +118,12 @@ export function rulesForSide(rules, side) {
   return rules.conditions.map((c) => CONDITIONS[c.type].mirror?.(c) ?? c)
 }
 
-/** Break and retest sets its own stop and target, so if nothing else can enter, the shared ones go unused. */
-export const ownExits = (rules) => rules.conditions.length > 0 && rules.conditions.every((c) => c.type === 'break_retest')
+/** Break and retest sets its own stop and target. If nothing can enter without one, the shared ones go unused. */
+export const ownExits = (rules) => rules.conditions.length > 0 && !rules.conditions.reduce((able, c, i) => {
+  const alone = c.type !== 'break_retest'
+  if (i === 0) return alone
+  return c.join === 'OR' ? able || alone : able && alone
+}, false)
 
 /** Whole ticks, and at least one: a stop of half a tick would sit on the entry itself. */
 export const tidyPoints = (points, symbol) => (points > 0 ? Math.max(tickSize(symbol), roundToTick(points, symbol)) : points)

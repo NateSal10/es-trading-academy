@@ -85,8 +85,8 @@ test('a waiting order moves with its line, and keeps its stop and target distanc
   await desk.open()
   await desk.order({ type: 'Limit', entry: 5990, stop: 10, target: 20 })
   await desk.fill(desk.working, 'Limit price', 5992)
-  await expect(desk.working.getByLabel('Stop loss', { exact: true })).toHaveValue('5982')
-  await expect(desk.working.getByLabel('Target', { exact: true })).toHaveValue('6012')
+  await expect(desk.working.getByLabel('Stop loss', { exact: true })).toHaveValue('5,982.00')
+  await expect(desk.working.getByLabel('Target', { exact: true })).toHaveValue('6,012.00')
   await market.bar(5999, 5999, 5991, 5995)
   await expect(desk.position).toContainText('In at 5,992.00')
   await market.bar(5995, 5996, 5981, 5983)
@@ -105,7 +105,7 @@ test('a trade can be placed, protected and closed with only the keyboard', async
   await expect(desk.position).toContainText('Short 2 ES')
   await market.tick(5995)
   await desk.position.getByRole('button', { name: 'Move stop to entry' }).press('Enter')
-  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6000')
+  await expect(desk.position.getByLabel('Stop loss', { exact: true })).toHaveValue('6,000.00')
   await desk.position.getByRole('button', { name: /^Close 2 contracts at/ }).press('Enter')
   await expect(desk.result).toBeFocused()
   await expect.poll(() => db.trades).toMatchObject([{ side: 'SHORT', contracts: 2, pnl: 500, reason: 'manual' }])
@@ -155,7 +155,7 @@ test('signing out offline says what would be lost, and keeps it for next time', 
   db.failing = false
   db.auth.token = { json: { access_token: `h.${Buffer.from(JSON.stringify({ sub: USER.id, exp: NOW + 86400 * 30 })).toString('base64')}.s`, refresh_token: 'r', token_type: 'bearer', expires_in: 86400 * 30, expires_at: NOW + 86400 * 30, user: USER } }
   await page.getByLabel('Email').fill(USER.email)
-  await page.getByLabel('Password').fill('password1')
+  await page.getByLabel('Password', { exact: true }).fill('password1')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Switch account' })).toContainText('$51,000')
   await expect.poll(() => db.trades.length).toBe(1)

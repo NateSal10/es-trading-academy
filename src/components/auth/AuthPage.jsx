@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import '../../styles/auth.css'
 import { linkError, supabase } from '../../lib/supabase'
+import { catchFocus } from '../../lib/hooks'
 import { Mark } from '../ui/Icon'
 
 const TEXT = {
@@ -32,7 +33,7 @@ export default function AuthPage({ recovering, onRecovered }) {
   const [error, setError] = useState(linkError)
   const [message, setMessage] = useState(null)
   const text = TEXT[mode]
-  const go = (next) => { setMode(next); setError(null); setMessage(null) }
+  const go = (next) => { setMode(next); setError(null); setMessage(null); catchFocus(() => document.querySelector('.auth-form input')) }
 
   const actions = {
     signin: () => supabase.auth.signInWithPassword({ email, password }),
@@ -76,35 +77,39 @@ export default function AuthPage({ recovering, onRecovered }) {
       <main className="auth-form">
         <div className="brand"><Mark size={26} /><span>TradeForge</span></div>
         <div className="auth-inner">
-          <h1>{text.title}</h1>
-          <form onSubmit={(e) => { e.preventDefault(); run(actions[mode]) }}>
-            {mode !== 'recover' && (
-              <div className="field">
-                <label htmlFor="email">Email</label>
-                <input id="email" className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value.trim())} />
-              </div>
-            )}
-            {mode !== 'forgot' && (
-              <div className="field">
-                <div className="auth-label">
-                  <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
-                  <button type="button" className="link small" onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
-                </div>
-                <input
-                  id="password" className="input" type={visible ? 'text' : 'password'} required minLength={creating ? 8 : undefined}
-                  autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)}
-                />
-                {creating && <span className="hint">At least 8 characters.</span>}
-              </div>
-            )}
-            {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
-            {message && <p className="notice" role="status">{message}</p>}
-            <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? text.busy : text.button}</button>
-          </form>
-          {(mode === 'signin' || mode === 'signup') && (
-            <button type="button" className="btn btn-wide" disabled={busy} onClick={() => run(() => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }))}>
-              Continue with Google
-            </button>
+          <h1>{message ? 'Check your email' : text.title}</h1>
+          <div role="status">{message && <p className="auth-done">{message}</p>}</div>
+          {!message && (
+            <>
+              <form onSubmit={(e) => { e.preventDefault(); run(actions[mode]) }}>
+                {mode !== 'recover' && (
+                  <div className="field">
+                    <label htmlFor="email">Email</label>
+                    <input id="email" className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value.trim())} />
+                  </div>
+                )}
+                {mode !== 'forgot' && (
+                  <div className="field">
+                    <div className="auth-label">
+                      <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
+                      <button type="button" className="link small" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
+                    </div>
+                    <input
+                      id="password" className="input" type={visible ? 'text' : 'password'} required minLength={creating ? 8 : undefined}
+                      autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={creating ? 'password-hint' : undefined}
+                    />
+                    {creating && <span className="hint" id="password-hint">At least 8 characters.</span>}
+                  </div>
+                )}
+                {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
+                <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? text.busy : text.button}</button>
+              </form>
+              {(mode === 'signin' || mode === 'signup') && (
+                <button type="button" className="btn btn-wide" disabled={busy} onClick={() => run(() => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }))}>
+                  Continue with Google
+                </button>
+              )}
+            </>
           )}
           <div className="auth-links">
             {mode === 'signin' && <><button type="button" className="link" onClick={() => go('signup')}>Create an account</button><button type="button" className="link" onClick={() => go('forgot')}>Forgot password?</button></>}

@@ -2,9 +2,9 @@ import { useEffect, useMemo } from 'react'
 import useDesk, { samePrices } from '../../store/desk'
 import { useFeed } from '../../lib/feed/feed'
 import { TIMEFRAMES } from '../../lib/feed/candles'
-import { isFresh, withLatest } from '../../lib/feed/live'
+import { canTrade, withLatest } from '../../lib/feed/live'
 import { useNow } from '../../lib/hooks'
-import { shortSymbol } from '../../lib/instruments'
+import { isFuture, shortSymbol } from '../../lib/instruments'
 
 const NONE = []
 const LATE = 60000 // the 1-minute feed is asked every 10 seconds, so a minute without news is a problem
@@ -16,7 +16,7 @@ function whyBlocked(minute, order, symbol, now) {
   if (order?.symbol === symbol && !samePrices(order, minute)) return `Waiting for the ${name} prices this order was opened on.`
   if (!bar) return `Waiting for ${name} prices.`
   if (minute.stale || now * 1000 - minute.updatedAt > LATE) return 'Prices have stopped updating. You can trade again once they’re back.'
-  return isFresh(bar, now) ? null : 'The market isn’t moving. You can trade again once it does.'
+  return canTrade(symbol, bar, now) ? null : 'The market is closed. You can trade again once prices are moving.'
 }
 
 /** What the desk is looking at: the candles to draw, and the price and bar orders trade against. */
@@ -36,8 +36,8 @@ export function useDeskPrices() {
   }, [replay?.waiting, feed])
 
   const live = useMemo(
-    () => (feed.source && feed.source === minute.source ? withLatest(feed.candles, minute.candles, seconds) : feed.candles),
-    [feed.source, feed.candles, minute.source, minute.candles, seconds],
+    () => (feed.source && feed.source === minute.source ? withLatest(feed.candles, minute.candles, seconds, isFuture(symbol)) : feed.candles),
+    [feed.source, feed.candles, minute.source, minute.candles, seconds, symbol],
   )
   const replayed = useMemo(
     () => (replay && !replay.waiting ? replay.candles.slice(0, replay.index) : NONE),

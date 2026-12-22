@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import useStore from '../../store'
 import useDesk from '../../store/desk'
@@ -9,7 +9,16 @@ import Popover from '../ui/Popover'
 
 const SUGGESTED = ['SPY', 'QQQ', 'AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META']
 
+// A ticker someone typed. It joins the list once it turns out to have prices.
+let typed = null
+
 export default function SymbolMenu({ symbol, last }) {
+  const priced = last != null
+  useEffect(() => {
+    if (!priced || typed !== symbol) return
+    typed = null
+    useStore.getState().addToWatchlist(symbol)
+  }, [symbol, priced])
   return (
     <Popover
       label="Change symbol" className="symbol-button" panelClass="symbol-panel"
@@ -36,7 +45,7 @@ function Panel({ symbol, close }) {
         e.preventDefault()
         const next = parseSymbol(query)
         if (!next) { setBad(true); return }
-        addToWatchlist(next)
+        typed = next
         pick(next)
       }}
       >

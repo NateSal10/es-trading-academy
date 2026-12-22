@@ -1,5 +1,5 @@
 .backtest { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 30px; align-items: start; }
-.rules-panel { display: grid; gap: 24px; position: sticky; top: 54px; max-height: calc(100dvh - 54px); margin: -26px 0 -26px -6px; padding: 26px 12px 0 6px; overflow-y: auto; }
+.rules-panel { display: grid; gap: 24px; position: sticky; top: var(--header); max-height: calc(100dvh - var(--header)); margin: -26px 0 -26px -6px; padding: 26px 12px 0 6px; overflow-y: auto; }
 .rule-section { display: grid; gap: 11px; min-width: 0; }
 .rules { display: grid; gap: 12px; }
 .rule { display: grid; gap: 9px; min-width: 0; }
@@ -10,12 +10,14 @@
 .rule-head .select { font-weight: 600; }
 .rule-fields { display: flex; gap: 8px; }
 .rule-fields > * { flex: 1 1 0; }
+.rule-fields[data-type='break_retest'] { flex-wrap: wrap; }
+.rule-fields[data-type='break_retest'] > * { flex-basis: 40%; }
 .rule-fields .number button { display: none; }
 .rule-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .rules-run { position: sticky; bottom: 0; display: grid; gap: 8px; padding: 12px 0 20px; background: var(--ground); border-top: 1px solid var(--rule); z-index: 2; }
 
 .results { display: grid; gap: 18px; min-width: 0; }
-.results > * { min-width: 0; scroll-margin-top: 70px; }
+.results > * { min-width: 0; scroll-margin-top: calc(var(--header) + 16px); }
 .verdict { display: grid; gap: 10px; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 36px; padding-top: 14px; border-top: 1px solid var(--rule-strong); }
 .metrics h2 { margin-bottom: 6px; }
@@ -30,20 +32,24 @@
 .backtest-trades tr[aria-selected='true'] { background: var(--yellow-paper); }
 .table th button { display: inline-flex; align-items: center; gap: 3px; }
 
-@media (max-width: 1180px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 960px) {
+@media (max-width: 73.75em) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 60em) {
   .backtest { grid-template-columns: minmax(0, 1fr); }
   .rules-panel { position: static; max-height: none; overflow: visible; margin: 0; padding: 0; }
-  .rules-run { bottom: calc(54px + env(safe-area-inset-bottom)); padding-bottom: 12px; }
+  .rules-run { bottom: calc(3.375rem + env(safe-area-inset-bottom)); padding-bottom: 12px; }
 }
-@media (min-width: 761px) and (max-width: 960px) { .rules-run { bottom: 0; } }
-@media (max-width: 760px) {
+@media (min-width: 47.51em) and (max-width: 60em) { .rules-run { bottom: 0; } }
+@media (max-width: 47.5em) {
   .metrics { grid-template-columns: minmax(0, 1fr); }
+  .backtest-chart { height: 340px; margin: 0 -14px; }
+  .block-head { flex-wrap: wrap; }
+}
+@container (max-width: 47rem) {
   /* Keep the sort buttons, which are the only part of the header that does something. */
   .backtest-trades thead { position: static; clip-path: none; width: auto; height: auto; }
   .backtest-trades thead tr { display: flex; flex-wrap: wrap; gap: 0 18px; border-bottom: 1px solid var(--rule-strong); }
   .backtest-trades th { border: 0; padding: 8px 0; }
   .backtest-trades th:not(:has(button)) { display: none; }
-  .backtest-chart { height: 340px; margin: 0 -14px; }
-  .block-head { flex-wrap: wrap; }
+  .backtest-trades tbody tr { position: relative; }
+  .backtest-trades .c-act .link::after { content: ''; position: absolute; inset: 0; } /* the whole row is the button */
 }

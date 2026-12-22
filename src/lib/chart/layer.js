@@ -20,7 +20,12 @@ export class Layer {
       y: (price) => this.series?.priceToCoordinate(price) ?? null,
       x: (time) => {
         const index = this.timeline?.indexOf(time)
-        return index == null ? null : this.chart.timeScale().logicalToCoordinate(index)
+        if (index == null) return null
+        // The library only places whole bars, and puts anything between two at the left edge.
+        const scale = this.chart.timeScale()
+        const whole = Math.floor(index)
+        const from = scale.logicalToCoordinate(whole)
+        return from == null || whole === index ? from : from + (scale.logicalToCoordinate(whole + 1) - from) * (index - whole)
       },
     }
   }
@@ -211,7 +216,11 @@ export function hitDrawing(d, point, { x, y }, reach = 8) {
 
 /** The drawing after dragging `part` from one point to another. `at` turns a pixel into { time, price }. */
 export function dragDrawing(d, part, from, to, scale, at) {
-  const shifted = (p) => at(scale.x(p.time) + to[0] - from[0], scale.y(p.price) + to[1] - from[1])
+  const sideways = Math.abs(to[0] - from[0]) > 3 // moved straight up or down, it keeps its times exactly
+  const shifted = (p) => {
+    const q = at(scale.x(p.time) + to[0] - from[0], scale.y(p.price) + to[1] - from[1])
+    return sideways ? q : { ...q, time: p.time }
+  }
   if (d.type === 'hline') return { price: at(to[0], scale.y(d.price) + to[1] - from[1]).price }
   if (part === 'move') return { p1: shifted(d.p1), p2: shifted(d.p2) }
   const p = at(...to)

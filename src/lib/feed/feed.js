@@ -130,11 +130,14 @@ class Feed {
     const { interval, range, seconds } = this.config
     const step = interval === '60m' ? 3600 : seconds
     const preferred = contracts.get(this.symbol) ?? frontMonth(this.symbol)
+    // Another timeframe may already show this contract, and two months must never share a chart.
+    const settled = pinned.has(this.symbol) || this.siblings().some((f) => f.snapshot.source === 'yahoo')
     let missing = false
-    for (const ticker of pinned.has(this.symbol) ? [preferred] : new Set([preferred, this.symbol])) {
+    for (const ticker of settled ? [preferred] : new Set([preferred, this.symbol])) {
       const response = await request(ticker, interval, range)
       missing = !!response?.missing
-      const candles = response?.data && parseYahoo(response.data, step)
+      if (!response) break // a failed request says nothing about the contract, so ask for it again later
+      const candles = response?.data && parseYahoo(response.data, step, isFuture(this.symbol))
       if (candles?.length > 10) {
         contracts.set(this.symbol, ticker)
         this.raw = candles
@@ -155,7 +158,7 @@ class Feed {
     const step = interval === '60m' ? 3600 : seconds
     const ask = async (span) => {
       const response = await request(this.snapshot.contract, interval, span)
-      return response?.data && parseYahoo(response.data, step)
+      return response?.data && parseYahoo(response.data, step, isFuture(this.symbol))
     }
     let fresh = await ask(pollRange)
     // After a long sleep the newest bars may not reach back to the ones we have. Fill the hole.
