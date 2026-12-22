@@ -18,9 +18,10 @@ const TIMEOUT = 15000
 const defined = (object) => Object.fromEntries(Object.entries(object).filter(([, v]) => v != null))
 
 /**
- * Returns { data, old, seen } with the saved state, { data: null } for a new user, or { error }. `old`
+ * Returns { data, old, stale, seen } with the saved state, { data: null } for a new user, or { error }. `old`
  * is true when the rows were written by an earlier version, which kept the account list on the device;
- * pass that list in `legacy` so the two halves can be put back together. `seen` is which version of
+ * pass that list in `legacy` so the two halves can be put back together. `stale` is true when only the
+ * trades were, by a tab still running it. `seen` is which version of
  * each row this was, to hand to pushRemote.
  */
 export async function fetchRemote(userId, legacy) {
@@ -53,6 +54,7 @@ export async function fetchRemote(userId, legacy) {
 
     return {
       old, seen,
+      stale: !old && Array.isArray(paper.data?.trades) && paper.data.trades.some((t) => t?.accountType),
       data: defined({
         ...ledger,
         activeAccountId: workspace?.activeAccountId ?? (old ? legacy?.activeAccountId : null),

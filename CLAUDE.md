@@ -55,7 +55,8 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 - A row is only written if its `updated_at` is still the one that was read. Otherwise the save reads and merges again.
 - Settings and trades are separate rows, and each clears its own pending records as soon as it lands. On a first save the account list goes before the trades.
 - `settled` remembers what was saved lately, so open tabs don't hand each other the same change for ever.
-- `savedAt` on a trade, not `date`, says whether it was made before or after a reset.
+- `savedAt` on a trade, not `date`, says whether it was made before or after a reset. Anything from before the reset is dropped on every merge, whatever the cloud's trades still say.
+- `legacy` holds what an earlier version left on this device. It counts as unsaved work, and the upgrade is worked out again on each try until it has been saved.
 - `loading` must be false before treating someone as signed out, or their unsaved work is cleared.
 - Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed.
 

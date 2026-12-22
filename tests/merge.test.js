@@ -34,6 +34,17 @@ describe('meeting the cloud’s copy', () => {
     const { data } = mergeRemote(side([account({ resetAt: TUE })], [late]), side([account()], []), note(noPending(), { accounts: ['default-prop'], trades: ['t'] }))
     expect(ids(data.trades)).toEqual(['t'])
   })
+  it('a reset holds even while the cloud still lists trades from before it', () => {
+    const reset = side([account({ resetAt: TUE })], [])
+    const { data } = mergeRemote(reset, side([account({ resetAt: TUE })], [trade('before', MON), trade('after', WED)]), noPending())
+    expect(ids(data.trades)).toEqual(['after'])
+  })
+  it('a stand-in for an unknown account gives way to the real one', () => {
+    const real = account({ id: 'x', name: 'Big account', startingBalance: 150000 })
+    const ours = side([account(), account({ id: 'x', name: 'Recovered account', recovered: true })], [])
+    const { data } = mergeRemote(ours, side([account(), real], []), note(noPending(), { accounts: ['default-prop', 'x'] }))
+    expect(data.accounts[1]).toEqual(real)
+  })
   it('deleting an account takes its trades along', () => {
     const { data } = mergeRemote(side([account()], []), side([account(), account({ id: 'x' })], [trade('t', MON, { accountId: 'x' })]), note(noPending(), { accounts: ['x'] }))
     expect([ids(data.accounts), data.trades]).toEqual([['default-prop'], []])

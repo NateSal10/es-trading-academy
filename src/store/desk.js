@@ -423,7 +423,10 @@ if (typeof window !== 'undefined') {
     } else if (next.changedAt > s.changedAt) {
       if (next.order?.contract) pinContract(next.order.symbol, next.order.contract)
       else if (s.order) unpinContract(s.order.symbol)
-      useDesk.setState({ ...next, ticket: next.order ? { ...s.ticket, side: null } : s.ticket, result: null })
+      // If that tab closed the trade, show how it went here too. The trade carries the order's id, so
+      // for an order that was only cancelled there is nothing to show.
+      const result = next.order ? null : s.order ? { id: s.order.id } : s.result
+      useDesk.setState({ ...next, ticket: next.order ? { ...s.ticket, side: null } : s.ticket, result })
     }
   })
 }

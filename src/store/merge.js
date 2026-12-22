@@ -55,8 +55,8 @@ export function clearSent(pending, sent) {
   ]))
 }
 
-const resetTime = (account) => account?.resetAt ?? ''
-const madeAt = (trade) => trade.savedAt ?? trade.date
+const resetTime = (account) => Date.parse(account?.resetAt) || 0
+const madeAt = (trade) => Date.parse(trade.savedAt ?? trade.date)
 
 function mergeList(local, remote, pending) {
   const ours = new Map(local.filter((item) => pending[item.id]).map((item) => [item.id, item]))
@@ -75,23 +75,18 @@ export function mergeRemote(local, remote, pending) {
   for (const key of SETTINGS) data[key] = pending.settings[key] ? local[key] : remote[key] ?? local[key]
   data.drawings = mergeList(local.drawings, remote.drawings ?? [], pending.drawings)
   const there = new Map((remote.accounts ?? []).map((a) => [a.id, a]))
-  // Our change to an account may predate someone else resetting it. Keep the reset, and our name for it.
+  // Our change to an account may predate someone else resetting it. Keep the reset, and our name for
+  // it. A stand-in for an account we didn't know gives way to the real one.
   const accounts = mergeList(local.accounts, remote.accounts ?? [], pending.accounts)
-    .map((a) => (resetTime(there.get(a.id)) > resetTime(a) ? { ...there.get(a.id), name: a.name } : a))
+    .map((a) => (a.recovered && there.has(a.id) ? there.get(a.id) : resetTime(there.get(a.id)) > resetTime(a) ? { ...there.get(a.id), name: a.name } : a))
 
-  // A reset clears what was traded before it, on whichever side doesn't know of it yet. A deleted
-  // account takes all its trades along.
+  // A reset clears what was traded before it, even if the cloud's trades haven't caught up with the
+  // reset yet. A deleted account takes all its trades along.
   const deleted = new Set(Object.keys(pending.accounts).filter((id) => !local.accounts.some((a) => a.id === id)))
   const kept = new Map(accounts.map((a) => [a.id, resetTime(a)]))
-  const survives = (side) => {
-    const known = new Map(side.map((a) => [a.id, resetTime(a)]))
-    return (t) => {
-      const reset = kept.get(t.accountId)
-      return !reset || reset === (known.get(t.accountId) ?? '') || madeAt(t) > reset
-    }
-  }
-  const theirs = (remote.trades ?? []).filter((t) => pending.trades[t.id] || !deleted.has(t.accountId)).filter(survives(remote.accounts ?? []))
-  data.trades = mergeList(local.trades.filter(survives(local.accounts)), theirs, pending.trades)
+  const survives = (t) => !kept.get(t.accountId) || madeAt(t) > kept.get(t.accountId)
+  const theirs = (remote.trades ?? []).filter((t) => pending.trades[t.id] || !deleted.has(t.accountId)).filter(survives)
+  data.trades = mergeList(local.trades.filter(survives), theirs, pending.trades)
 
   // Another device may have deleted an account we have just traded on. The trade wins.
   data.accounts = adoptOrphans(accounts, data.trades, local.accounts)

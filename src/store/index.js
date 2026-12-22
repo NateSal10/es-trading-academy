@@ -7,6 +7,7 @@ import { defaultAccounts, isDefaultAccount, makeAccount, propRules } from '../li
 import { FUTURES_SYMBOLS } from '../lib/instruments'
 import { newId } from '../lib/id'
 import { safeStorage } from '../lib/storage'
+import { storedUser } from '../lib/supabase'
 import { fetchRemote, pushRemote } from './sync'
 import { adopt, clearSent, hasPending, LISTS, mergeRemote, note, noPending, SETTINGS, settle, without } from './merge'
 import { cleanAccounts, cleanDrawings, cleanTrades, migratePersisted } from './migrate'
@@ -61,6 +62,9 @@ const everything = (data) => note(noPending(), {
   settings: SETTINGS, ...Object.fromEntries(LISTS.map((kind) => [kind, data[kind].map((item) => item.id)])),
 })
 
+/** Is there anything here the cloud doesn't have? Data from an earlier version counts until it is saved. */
+const unsaved = (s) => hasPending(s.pending) || !!s.legacy
+
 // Work that couldn't be saved before someone else signed in waits here for its owner.
 const parkingSpot = (userId) => `tradeforge-unsaved-${userId}`
 
@@ -104,57 +108,66 @@ const useStore = create(
       const round = async () => {
         const { user } = get()
         if (!user) return
-        const { data: remote, old, seen, error } = await fetchRemote(user, get().legacy)
+        const { data: remote, old, stale, seen, error } = await fetchRemote(user, get().legacy)
         const s = get()
         if (s.user !== user) return
         if (error) {
           console.error('Loading saved data failed', error)
-          set(s.ready ? { saveState: hasPending(s.pending) ? 'error' : s.saveState } : { loadError: true })
+          set(s.ready ? { saveState: unsaved(s) ? 'error' : s.saveState } : { loadError: true })
           schedule(RETRY)
           return
         }
         checkedAt = Date.now()
 
         let merged
+        // What an upgrade still owes the cloud. It is worked out afresh each time until it has been
+        // saved, since another device may well do the same upgrade first.
+        let owed = noPending()
+        const upgrading = !!remote && old && !!s.legacy
         if (!remote) {
           // New to the cloud: whatever is on this device becomes the first save.
           const data = dataOf(s)
           merged = { data, pending: everything(data) }
         } else {
           let { pending } = s
-          let local = dataOf(s)
-          if (s.legacy && s.owner === null) {
-            // First sign-in since an upgrade. The account list never left this device, so keep any
-            // account the cloud doesn't know by name, along with its trades.
-            const named = (id) => remote.accounts.some((a) => a.id === id && !a.recovered)
-            const accounts = old ? remote.accounts : s.accounts.filter((a) => !named(a.id))
-            local = old ? { ...local, ...remote } : local
+          if (s.legacy && !old) {
+            // Another device upgraded first. The account list never left this one, so keep any account
+            // the cloud doesn't know by name, along with its trades.
+            const accounts = s.accounts.filter((a) => !remote.accounts.some((b) => b.id === a.id && (a.recovered || !b.recovered)))
             const ids = new Set(accounts.map((a) => a.id))
             const trades = s.trades.filter((t) => ids.has(t.accountId) && !remote.trades.some((r) => r.id === t.id))
-            pending = note(pending, { accounts: [...ids], trades: old ? [] : trades.map((t) => t.id), settings: old ? ['watchlist', 'activeAccountId'] : [] })
+            const fresh = (kind, list) => list.map((item) => item.id).filter((id) => !pending[kind][id])
+            owed = note(owed, { accounts: fresh('accounts', accounts), trades: fresh('trades', trades) })
+            pending = { ...pending, accounts: { ...pending.accounts, ...owed.accounts }, trades: { ...pending.trades, ...owed.trades } }
           }
-          if (old && s.owner === user) {
-            // A tab still running an earlier version has saved over the account list. Ours is the real one.
-            pending = note(pending, { accounts: s.accounts.map((a) => a.id) })
+          if (s.owner === user && !s.legacy) {
+            // A tab still running an earlier version has saved over the account list, or over the
+            // trades. It can't have known about ours, so they go back.
+            if (old) pending = note(pending, { accounts: s.accounts.map((a) => a.id) })
+            if (stale) {
+              const lost = s.trades.filter((t) => t.savedAt && remote.accounts.some((a) => a.id === t.accountId) && !remote.trades.some((r) => r.id === t.id))
+              pending = note(pending, { trades: lost.map((t) => t.id) })
+            }
           }
-          merged = mergeRemote(local, remote, pending)
+          merged = mergeRemote(dataOf(s), remote, pending)
         }
 
         const next = complete(merged.data)
         set({
           ...next, ...(s.ready && Object.fromEntries(VIEW.map((key) => [key, s[key]]))),
           ...(!next.accounts.some((a) => a.id === s.activeAccountId) && { activeAccountId: next.activeAccountId }),
-          owner: user, ready: true, legacy: null, loadError: false, pending: merged.pending,
-          saveState: hasPending(merged.pending) ? 'saving' : 'saved',
+          owner: user, ready: true, legacy: upgrading || hasPending(owed) ? s.legacy : null, loadError: false,
+          pending: clearSent(merged.pending, owed),
+          saveState: upgrading || hasPending(merged.pending) ? 'saving' : 'saved',
         })
         const sent = merged.pending
-        if (!hasPending(sent)) return
+        if (!upgrading && !hasPending(sent)) return
 
         const touched = (kind) => Object.keys(sent[kind]).length > 0
         const first = !remote || old
         const result = await pushRemote(user, next, {
           settings: first || touched('settings') || touched('accounts') || touched('drawings'),
-          ledger: touched('trades') || touched('accounts'),
+          ledger: upgrading || touched('trades') || touched('accounts'),
           first, seen,
         })
         const after = get()
@@ -164,9 +177,10 @@ const useStore = create(
         const landed = noPending()
         if (result.settings === 'saved') Object.assign(landed, { settings: sent.settings, drawings: sent.drawings })
         if (result.trades === 'saved') landed.trades = sent.trades
-        if (result.settings === 'saved' && result.trades === 'saved') landed.accounts = sent.accounts
+        const both = result.settings === 'saved' && result.trades === 'saved'
+        if (both) landed.accounts = sent.accounts
         const pending = clearSent(after.pending, landed)
-        set({ pending, settled: settle(after.settled, landed) })
+        set({ pending, settled: settle(after.settled, clearSent(landed, owed)), ...(both && { legacy: null }) })
 
         const outcomes = Object.values(result)
         const outcome = ['failed', 'changed'].find((o) => outcomes.includes(o)) ?? 'saved'
@@ -202,21 +216,25 @@ const useStore = create(
 
         /** Someone signed in: bring their data together from this device and the cloud. */
         hydrate: (userId) => {
-          const { owner, pending } = get()
+          const { owner, pending, legacy } = get()
           if (owner && owner !== userId) {
-            if (hasPending(pending)) safeStorage.setItem(parkingSpot(owner), JSON.stringify({ ...dataOf(get()), pending }))
+            const left = unsaved(get()) && JSON.stringify({ ...dataOf(get()), pending, legacy })
+            // Clear up first: this device may not have room for two copies.
             set({ ...freshData(), owner: null, legacy: null, pending: noPending() })
+            if (left) safeStorage.setItem(parkingSpot(owner), left)
           }
           if (owner !== userId) {
             const parked = safeStorage.getItem(parkingSpot(userId))
             if (parked) {
-              try {
-                const { pending: unsaved, ...data } = JSON.parse(parked)
-                set({ ...complete(data), owner: userId, legacy: null, pending: tidyPending(unsaved) })
-              } catch { /* unreadable, so there is nothing to bring back */ }
               safeStorage.removeItem(parkingSpot(userId))
+              try {
+                const { pending: waiting, legacy: old, ...data } = JSON.parse(parked)
+                set({ ...complete(data), owner: userId, legacy: old ?? null, pending: tidyPending(waiting) })
+              } catch { /* unreadable, so there is nothing to bring back */ }
             }
           }
+          // Nobody's name was on data from an earlier version. It is this person's from here on.
+          if (get().legacy) set({ owner: userId })
           set({ user: userId, ready: false, loadError: false, saveState: 'idle' })
           return get().sync()
         },
@@ -240,16 +258,15 @@ const useStore = create(
 
         /** Try to save before signing out. Resolves to false if something is still unsaved. */
         finishSaving: async (ms = 4000) => {
-          if (!hasPending(get().pending)) return true
+          if (!unsaved(get())) return true
           await Promise.race([get().sync(), new Promise((done) => { setTimeout(done, ms) })])
-          return !hasPending(get().pending)
+          return !unsaved(get())
         },
 
         /** Signed out: forget this user, unless there is work here that hasn't been saved yet. */
         release: () => {
           clearTimeout(timer)
-          const { owner, pending } = get()
-          if (owner && !hasPending(pending)) set({ ...freshData(), owner: null, legacy: null })
+          if (get().owner && !unsaved(get())) set({ ...freshData(), owner: null, legacy: null })
           set({ user: null, ready: false, saveState: 'idle', loadError: false })
         },
 
@@ -261,12 +278,12 @@ const useStore = create(
           return account
         },
         renameAccount: (id, name) => change({ accounts: [id] }, (s) => ({
-          accounts: s.accounts.map((a) => (a.id === id ? { ...a, name } : a)),
+          accounts: s.accounts.map((a) => (a.id === id ? { ...a, name, recovered: undefined } : a)),
         })),
         resetAccount: (id, startingBalance) => change(
           (s) => ({ accounts: [id], trades: s.trades.filter((t) => t.accountId === id).map((t) => t.id) }),
           (s) => ({
-            accounts: s.accounts.map((a) => (a.id === id ? resized(a, startingBalance) : a)),
+            accounts: s.accounts.map((a) => (a.id === id ? resized(a, startingBalance, s.trades) : a)),
             trades: s.trades.filter((t) => t.accountId !== id),
           }),
         ),
@@ -283,9 +300,12 @@ const useStore = create(
         },
 
         // ── Trades ────────────────────────────────────────────────────────
-        addTrade: (trade) => change({ trades: [trade.id] }, (s) => (
-          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, { savedAt: new Date().toISOString(), ...trade }] }
-        )),
+        addTrade: (trade) => change({ trades: [trade.id] }, (s) => {
+          if (s.trades.some((t) => t.id === trade.id)) return null
+          // After the account's reset, even if the device that reset it has a faster clock.
+          const reset = Date.parse(s.accounts.find((a) => a.id === trade.accountId)?.resetAt) || 0
+          return { trades: [...s.trades, { savedAt: new Date(Math.max(Date.now(), reset + 1)).toISOString(), ...trade }] }
+        }),
         updateTrade: (id, patch) => change({ trades: [id] }, (s) => ({
           trades: s.trades.map((t) => (t.id === id ? { ...t, ...patch } : t)),
         })),
@@ -293,7 +313,7 @@ const useStore = create(
         restoreTrade: (trade, { resetAt }) => {
           const account = get().accounts.find((a) => a.id === trade.accountId)
           if (!account || account.resetAt !== resetAt) return false
-          get().addTrade(trade)
+          get().addTrade({ savedAt: trade.date, ...trade }) // it is as old as it was, should a reset turn up
           return true
         },
         deleteTrade: (id) => change({ trades: [id] }, (s) => ({ trades: s.trades.filter((t) => t.id !== id) })),
@@ -329,7 +349,7 @@ const useStore = create(
       migrate: migratePersisted,
       merge: (saved, current) => ({
         ...current, ...complete(saved),
-        owner: saved?.owner ?? null, legacy: saved?.legacy ?? null, pending: tidyPending(saved?.pending), settled: tidyPending(saved?.settled),
+        owner: saved?.owner ?? (saved?.legacy && storedUser()?.id) ?? null, legacy: saved?.legacy ?? null, pending: tidyPending(saved?.pending), settled: tidyPending(saved?.settled),
       }),
       partialize: (s) => ({ ...dataOf(s), owner: s.owner, legacy: s.legacy, pending: s.pending, settled: s.settled }),
     },
@@ -337,10 +357,13 @@ const useStore = create(
 )
 
 /** Start an account over. Limits that follow the standard rules are scaled to the new size. */
-function resized(account, startingBalance = account.startingBalance) {
+function resized(account, startingBalance = account.startingBalance, trades = []) {
   const standard = account.rules && Object.entries(propRules(account.startingBalance)).every(([k, v]) => account.rules[k] === v)
+  // Everything traded so far goes, including anything saved by a device with a faster clock.
+  const saved = trades.filter((t) => t.accountId === account.id).map((t) => Date.parse(t.savedAt) || 0)
+  const resetAt = new Date(saved.reduce((a, b) => Math.max(a, b), Date.now())).toISOString()
   return {
-    ...account, startingBalance, carry: 0, peakFloor: 0, resetAt: new Date().toISOString(),
+    ...account, startingBalance, carry: 0, peakFloor: 0, resetAt, recovered: undefined,
     rules: standard ? propRules(startingBalance) : account.rules,
   }
 }
