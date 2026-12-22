@@ -74,8 +74,6 @@ export const tradingDayOf = (isoDate) => {
   return Number.isNaN(ms) ? null : tradingDay(ms / 1000)
 }
 
-export const nowSeconds = () => Math.floor(Date.now() / 1000)
-
 const formats = new Map()
 export function formatET(ts, options) {
   const key = JSON.stringify(options)
@@ -83,7 +81,6 @@ export function formatET(ts, options) {
   return formats.get(key).format(new Date(ts * 1000))
 }
 
-export const formatTime = (ts) => formatET(ts, { hour: 'numeric', minute: '2-digit' })
 export const formatDay = (ts) => formatET(ts, { weekday: 'short', month: 'short', day: 'numeric' })
 export const formatDateTime = (ts) => formatET(ts, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 

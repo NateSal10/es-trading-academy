@@ -29,7 +29,6 @@ const onHash = (l) => { window.addEventListener('hashchange', l); return () => w
 export const TABS = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'practice', label: 'Practice' },
-  { id: 'backtest', label: 'Backtest' },
 ]
 
 /** The open tab lives in the address, so reload, back and bookmarks all work. */
@@ -49,9 +48,8 @@ export function isBusy(event) {
 /** Open the accounts dialog, optionally straight at resetting one of them. */
 export const manageAccounts = (reset) => window.dispatchEvent(new CustomEvent('manage-accounts', { detail: { reset: typeof reset === 'string' ? reset : null } }))
 
-// Breakpoints are in em, so someone who has set larger text gets the roomier layout.
+// In em, so someone who has set larger text gets the roomier layout.
 export const PHONE = '(max-width: 47.5em)'
-export const NARROW = '(max-width: 60em)'
 
 export function useMedia(query) {
   const subscribe = useCallback((l) => {

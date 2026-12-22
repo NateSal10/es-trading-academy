@@ -23,6 +23,7 @@
   --amber: #b2740d;
   --azure: #2f8fdc;
   --violet: #6a35b5;
+  --shade: 0.07; /* how strongly sessions are tinted: more, and lines drawn over them fall below 3:1 */
   --button: #171a1b;
   --button-ink: #ffffff;
   --shadow: 0 1px 2px rgb(23 26 27 / 0.08), 0 12px 32px rgb(23 26 27 / 0.14);
@@ -49,6 +50,7 @@
   --amber: #c98f2a;
   --azure: #207dbe;
   --violet: #ab82f7;
+  --shade: 0.1;
   --button: #eceeee;
   --button-ink: #1b1d1f;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 40px rgb(0 0 0 / 0.45);
@@ -205,16 +207,6 @@ body:has(.replay) .toasts { bottom: 76px; }
 .toast .icon-btn:hover { color: inherit; opacity: 1; background: none; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
 
-/* Tables */
-.table-scroll { overflow-x: auto; position: relative; container-type: inline-size; }
-.table th { text-align: left; font-weight: 500; font-size: 0.8125rem; color: var(--ink-2); padding: 8px 12px; white-space: nowrap; }
-.table td { padding: 9px 12px; border-top: 1px solid var(--rule); white-space: nowrap; }
-.table th:first-child, .table td:first-child { padding-left: 0; }
-.table th:last-child, .table td:last-child { padding-right: 0; }
-.table .right { text-align: right; }
-.table th button { border: 0; background: none; padding: 7px 4px; margin: -7px -4px; min-width: 24px; min-height: 30px; color: inherit; font-weight: inherit; }
-.table th button:hover, .table th[aria-sort] button { color: var(--ink); }
-
 .notice { padding: 14px 16px; background: var(--fill); border-radius: 10px; display: grid; gap: 10px; justify-items: start; }
 .notice .btn:not(.btn-primary, .btn-danger) { background: var(--fill-2); }
 .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -239,21 +231,6 @@ body:has(.replay) .toasts { bottom: 76px; }
   html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); } /* clear of the tab bar */
   .wide-only { display: none !important; }
   .figure { font-size: 2.625rem; }
-}
-@container (max-width: 47rem) {
-  /* A trade per block: what it was and what it made, then the details underneath. */
-  .stack, .stack tbody { display: block; }
-  .stack thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .stack tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 10px; padding: 9px 0; border-top: 1px solid var(--rule); }
-  .stack tbody td { order: 5; padding: 0; border: 0; font-size: 0.8125rem; color: var(--ink-2); }
-  .stack tbody td[data-label]::before { content: attr(data-label) ' '; }
-  .stack tbody .c-name { order: 1; flex: 1 0 auto; font-size: 0.9375rem; color: var(--ink); }
-  .stack tbody .c-main { order: 2; font-size: 0.9375rem; }
-  .stack tbody .c-main.up { color: var(--up-ink); }
-  .stack tbody .c-main.down { color: var(--down-ink); }
-  .stack tbody .c-r { order: 1; }
-  .stack tbody .c-act { order: 3; }
-  .stack tbody tr::before { content: ''; order: 4; flex-basis: 100%; } /* details always start a new line */
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

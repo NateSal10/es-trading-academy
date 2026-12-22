@@ -1,4 +1,4 @@
-// The price chart, shared by Practice and Backtest. It draws what it is given and reports what the
+// The price chart. It draws what it is given and reports what the
 // person does to it; it holds no trading rules of its own.
 //
 // Bars are handed to lightweight-charts with their Eastern wall-clock time, so its own day breaks
@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
+  CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
 } from 'lightweight-charts'
 import { etOffset, formatET } from '../../lib/time'
 import { token, useTheme } from '../../lib/theme'
@@ -17,7 +17,7 @@ import { dragDrawing, hitDrawing, Layer, paintDrawings, paintEdges, paintZoneLab
 const GRAB = 7
 const wall = (time) => time + etOffset(time)
 const forced = window.matchMedia('(forced-colors: active)')
-const TOKENS = { ground: 'ground', ink: 'ink', ink2: 'ink-2', rule: 'rule', ruleStrong: 'rule-strong', up: 'up', down: 'down', upFill: 'up-fill', downFill: 'down-fill', amber: 'amber', azure: 'azure', violet: 'violet' }
+const TOKENS = { ground: 'ground', ink: 'ink', ink2: 'ink-2', rule: 'rule', ruleStrong: 'rule-strong', up: 'up', down: 'down', upFill: 'up-fill', downFill: 'down-fill', amber: 'amber', azure: 'azure', violet: 'violet', shade: 'shade' }
 const readColors = () => Object.fromEntries(Object.entries(TOKENS).map(([k, v]) => [k, token(v)]))
 
 /** Send only what changed: appending or updating the last bar is far cheaper than a full reload. */
@@ -39,12 +39,11 @@ function sync(series, previous, next) {
  *   zones                   { bands, boxes, levels }
  *   lines                   [{ id, price, label, tone, draggable }] horizontal order lines
  *   onLineDrag(id, price)   while dragging; onLineDrop(id, price) when let go
- *   markers, focus          backtest entries and exits, and a time range to show
  *   tick                    smallest price move, for the crosshair
  *   drawings, tool, magnet, onDraw, onDrawingChange, onDrawingRemove
  */
 export default function Chart({
-  candles, seconds, viewKey, studies = [], zones, lines = [], onLineDrag, onLineDrop, markers, focus,
+  candles, seconds, viewKey, studies = [], zones, lines = [], onLineDrag, onLineDrop,
   drawings, tool, magnet, onDraw, onDrawingChange, onDrawingRemove, label = 'Price chart', overlay, tick = 0.25,
 }) {
   const theme = useTheme()
@@ -74,9 +73,8 @@ export default function Chart({
     series.attachPrimitive(labelLayer)
     series.attachPrimitive(drawingLayer)
     series.attachPrimitive(edgeLayer)
-    const marks = createSeriesMarkers(series, [], { zOrder: 'aboveSeries' })
     chart.subscribeCrosshairMove((p) => setHover(p.time == null || !p.point ? null : p.time))
-    setApi({ chart, series, edgeLayer, labelLayer, zoneLayer, drawingLayer, marks, node, extra: new Map(), priceLines: new Map() })
+    setApi({ chart, series, edgeLayer, labelLayer, zoneLayer, drawingLayer, node, extra: new Map(), priceLines: new Map() })
     return () => {
       setApi(null)
       chart.remove()
@@ -176,28 +174,12 @@ export default function Chart({
     }
   }, [api, studies, candles, theme])
 
-  // ── Zones, drawings, markers ─────────────────────────────────────────────
+  // ── Zones and drawings ──────────────────────────────────────────────────
   useEffect(() => {
     const data = { ...zones, colors: readColors() }
     api?.zoneLayer.set(data, timeline)
     api?.labelLayer.set(data, timeline)
   }, [api, zones, timeline, theme])
-
-  useEffect(() => {
-    if (!api) return
-    const c = readColors()
-    api.marks.setMarkers((markers ?? []).map((m) => ({
-      time: wall(m.time), position: m.position, shape: m.shape, text: m.text, size: m.size ?? 1, color: c[m.color],
-    })))
-  }, [api, markers, bars, theme])
-
-  useEffect(() => {
-    if (!api || !focus || !timeline.times.length) return
-    const from = timeline.indexOf(focus.start)
-    const to = timeline.indexOf(focus.end)
-    const pad = Math.max(25, (to - from) * 0.6)
-    api.chart.timeScale().setVisibleLogicalRange({ from: from - pad, to: to + pad })
-  }, [api, focus, timeline])
 
   const [preview, setPreview] = useState(null)
   const [moving, setMoving] = useState(null) // a drawing mid-drag

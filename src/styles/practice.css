@@ -26,11 +26,11 @@
 .watchlist li:hover .icon-btn, .watchlist .icon-btn:focus-visible { opacity: 1; }
 .suggestions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 12px 10px 6px; }
 .suggestions .btn { background: var(--fill-2); }
-.indicators-panel { width: 320px; padding: 10px 16px; }
+.indicators-panel { width: 336px; padding: 10px 16px; }
 .indicators-panel .pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; padding-bottom: 6px; }
 .indicators-panel .disclosure { border-top: 1px solid var(--rule); }
 .indicators-panel .disclosure-body { padding-bottom: 10px; }
-.session { display: grid; grid-template-columns: 1.7fr 1fr; }
+.session { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 10px; }
 .order-types { width: 290px; }
 .order-types .menu-item span { display: grid; }
 .order-types small { font-size: 0.8125rem; }

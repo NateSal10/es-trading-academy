@@ -52,11 +52,12 @@ export function stocksOpen(ts) {
   return weekday > 0 && weekday < 6 && minutes >= OPEN && minutes < close
 }
 
-// One definition of each session, in ET minutes past midnight. Asia starts the evening before.
+// One definition of each session, in ET minutes past midnight, and its colour on the chart. Asia
+// starts the evening before.
 export const SESSIONS = {
-  asia:   { label: 'Asia',     start: 20 * 60, end: 3 * 60,  hours: '8 PM – 3 AM' },
-  london: { label: 'London',   start: 3 * 60,  end: 8 * 60,  hours: '3 – 8 AM' },
-  ny:     { label: 'New York', start: 8 * 60,  end: 17 * 60, hours: '8 AM – 5 PM' },
+  asia:   { label: 'Asia',     start: 20 * 60, end: 3 * 60,  hours: '8 PM – 3 AM', color: 'amber' },
+  london: { label: 'London',   start: 3 * 60,  end: 8 * 60,  hours: '3 – 8 AM', color: 'azure' },
+  ny:     { label: 'New York', start: 8 * 60,  end: 17 * 60, hours: '8 AM – 5 PM', color: 'violet' },
 }
 
 export const KILL_ZONES = [
@@ -93,6 +94,3 @@ export function sessionRuns(candles, window) {
   }
   return runs
 }
-
-export const weekdayName = (date) =>
-  ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekdayOf(date)]

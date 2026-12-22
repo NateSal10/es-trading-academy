@@ -16,12 +16,11 @@ Run all four checks before pushing. Anything that touches orders, fills or P&L n
 
 ## Shape
 
-Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `backtest`) kept in the URL hash by `useTab` in `src/lib/hooks.js`. No router, no CSS framework, no component library.
+Single-page React 19 app built with Vite. Two tabs (`dashboard`, `practice`) kept in the URL hash by `useTab` in `src/lib/hooks.js`. No router, no CSS framework, no component library.
 
 - `src/lib/`: plain JavaScript with no React or browser state. Test this directly.
   - `trading/engine.js`: order rules and fills. `trading/account.js`: `summarize()` works out every balance, limit and statistic from the trade list.
   - `feed/`: polling, caching and shaping prices. `feed.js` never mixes real and simulated prices for one symbol.
-  - `backtest/`: rule definitions, the runner, metrics and CSV.
   - `chart/`: price zones, the time axis and canvas layers for lightweight-charts.
   - `time.js`: all Eastern-time maths. `format.js`: all number formatting.
 - `src/store/index.js`: accounts, trades and settings. `desk.js`: the chart, ticket, live order and replay. `merge.js`: joins this device's changes with the cloud's. `sync.js`: the only file that knows table names. `migrate.js`: repairs saved data and reads older versions.
@@ -59,7 +58,8 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 - `savedAt` on a trade, not `date`, says whether it was made before or after a reset. Anything from before the reset is dropped on every merge, whatever the cloud's trades still say.
 - `legacy` holds what an earlier version left on this device. It counts as unsaved work, and the upgrade is worked out again on each try until it has been saved.
 - `loading` must be false before treating someone as signed out, or their unsaved work is cleared.
-- Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed.
+- Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed. `rules` there belongs to a backtest page that has been removed. It is only carried along.
+- `sessions.shaded` says the saved session choices were made since shading went on by default. Without it they are turned on once (`withSessions`).
 
 **lightweight-charts v5**
 - `addSeries(SeriesClass, options, paneIndex)`; custom drawing through `attachPrimitive` and `useMediaCoordinateSpace`.
@@ -67,9 +67,9 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 
 ## Interface
 
-Plain on purpose: ink on a white or dark grey ground, and each page leads with one figure (`.figure`): the balance, the open trade's profit, or the backtest's result. The reasons people come here (what have I got, what can I still lose, buy or sell) are always in view. Everything else sits one click away.
+Plain on purpose: ink on a white or dark grey ground, and each page leads with one figure (`.figure`): the balance, or the open trade's profit. The reasons people come here (what have I got, what can I still lose, buy or sell) are always in view. Everything else sits one click away.
 
-- Green and red mean profit and loss, or buying and selling, and nothing else. Amber, azure and violet are only for lines drawn on a chart.
+- Green and red mean profit and loss, or buying and selling, and nothing else. Amber, azure and violet are only for what is drawn on a chart: indicator lines, and a faint tint behind each session (`--shade` keeps candles and lines at 3:1 or better over it).
 - Grey fill marks what can be typed in, pressed or is picked. No outlines round controls, no boxes round content, no stripes or swatches. Space and alignment do that work.
 - To add something, look first for a place that is already closed: `Views` (tabs within a page), `Disclosure` (a row that opens) and `Popover`. A new thing always in view should replace one that is there.
 - Tokens are at the top of `src/styles/base.css` with light and dark values. Don't write colours in components. `up` and `down` are for shapes, `up-ink` and `down-ink` for text, `up-fill` and `down-fill` go under white text.

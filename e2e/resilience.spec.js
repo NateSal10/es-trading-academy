@@ -202,17 +202,5 @@ for (const [width, height] of [[390, 664], [320, 640]]) {
       await expect.poll(() => db.trades.length).toBe(1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     })
-
-    test('the backtest chart and trades fit', async ({ desk, page }) => {
-      await desk.open('backtest')
-      await page.getByRole('radio', { name: '1m' }).click()
-      await page.getByRole('button', { name: 'Remove rule 2' }).click()
-      await page.getByRole('button', { name: 'Run backtest' }).click()
-      await page.getByRole('tab', { name: 'Trades' }).click()
-      await expect(page.locator('.backtest-trades tbody tr').first()).toBeVisible()
-      const chart = await page.locator('.backtest-chart .chart canvas').first().boundingBox()
-      expect(chart.width).toBeGreaterThan(width * 0.65)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    })
   })
 }

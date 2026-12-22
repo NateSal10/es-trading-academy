@@ -13,7 +13,7 @@ const AREAS = [
 const some = (group) => Object.values(group).some(Boolean)
 
 /** Lines most people know first, then the more particular tools, folded away unless one is on. */
-export default function Indicators({ seconds, button }) {
+export default function Indicators({ seconds, futures, button }) {
   const { indicators, layers, sessions, openingBox } = useStore()
   const { toggleIndicator, toggleLayer, toggleSession, toggleOpeningBox } = useStore.getState()
   const noSessions = seconds > 3600
@@ -28,15 +28,16 @@ export default function Indicators({ seconds, button }) {
         <Check label="8:00 to 8:15 AM range" checked={openingBox} disabled={seconds > 900} onChange={toggleOpeningBox} />
         {seconds > 900 && <p className="hint">The 8:00 range needs 15-minute candles or smaller.</p>}
       </Disclosure>
-      <Disclosure label="Sessions, Eastern time" start={some(sessions)}>
+      <Disclosure label="Sessions, Eastern time" start={sessions.asiaHL || sessions.londonHL || sessions.nyHL || sessions.killZones}>
         {Object.entries(SESSIONS).map(([id, s]) => (
           <div key={id} className="session">
-            <Check label={<span>{s.label} <small className="quiet">{s.hours}</small></span>} checked={sessions[id]} disabled={noSessions} onChange={() => toggleSession(id)} />
+            <Check label={<span className="chart-key" style={{ '--key': `var(--${s.color})` }}>{s.label} <small className="quiet">{s.hours}</small></span>} checked={sessions[id]} disabled={noSessions || !futures} onChange={() => toggleSession(id)} />
             <Check label={<span>High and low<span className="sr-only"> of {s.label}</span></span>} checked={sessions[`${id}HL`]} disabled={noSessions} onChange={() => toggleSession(`${id}HL`)} />
           </div>
         ))}
         <Check label="Kill zones" hint="The busy hours around the London and New York opens, marked along the bottom." checked={sessions.killZones} disabled={noSessions} onChange={() => toggleSession('killZones')} />
-        {noSessions && <p className="hint">Sessions need 1-hour candles or smaller.</p>}
+        {noSessions ? <p className="hint">Sessions need 1-hour candles or smaller.</p>
+          : !futures && <p className="hint">Stocks only trade in the New York session, so there’s nothing to shade.</p>}
       </Disclosure>
     </Popover>
   )

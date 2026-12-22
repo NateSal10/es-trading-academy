@@ -12,7 +12,7 @@ const compact = (v) => (Math.abs(v) >= 10000
  * such as a target, { value, label }. `floor` is a level per point that ends the account if the
  * balance touches it; the space between them is shaded, because that is what is left to lose.
  */
-export default function LinePlot({ points, start, lines = [], floor = null, height = 240, step = false, label, onPick }) {
+export default function LinePlot({ points, start, lines = [], floor = null, height = 240, label }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState(null)
   const clip = useId()
@@ -35,7 +35,7 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
 
   let path = `M${X(x0).toFixed(1)} ${Y(points[0].value).toFixed(1)}`
   for (let i = 1; i < points.length; i++) {
-    path += step ? `H${X(points[i].x).toFixed(1)}V${Y(points[i].value).toFixed(1)}` : `L${X(points[i].x).toFixed(1)} ${Y(points[i].value).toFixed(1)}`
+    path += `L${X(points[i].x).toFixed(1)} ${Y(points[i].value).toFixed(1)}`
   }
   // The floor steps up the moment a new high is made.
   let floorPath = ''
@@ -60,8 +60,8 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
     <div className="plot" ref={ref}>
       {width > 0 && (
         <svg
-          height={height} role="img" aria-label={label} style={{ cursor: onPick ? 'pointer' : undefined, touchAction: 'pan-y' }}
-          onPointerMove={(e) => setHover(find(e))} onPointerLeave={() => setHover(null)} onClick={(e) => onPick?.(points[find(e)])}
+          height={height} role="img" aria-label={label} style={{ touchAction: 'pan-y' }}
+          onPointerMove={(e) => setHover(find(e))} onPointerLeave={() => setHover(null)}
         >
           <rect width={width} height={height} fill="transparent" />
           {ticks(min, max).map((t) => (
@@ -88,7 +88,7 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
           <path d={path} fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinejoin="round" />
           {shown
             ? <><line x1={X(shown.x)} x2={X(shown.x)} y1={top} y2={height - bottom} stroke="var(--rule-strong)" /><circle cx={X(shown.x)} cy={Y(shown.value)} r="4.5" fill="var(--ink)" stroke="var(--ground)" strokeWidth="2" /></>
-            : <circle cx={X(x1)} cy={Y(points.at(-1).value)} r="4" fill="var(--ink)" stroke="var(--ground)" strokeWidth={step ? 0 : 2} />}
+            : <circle cx={X(x1)} cy={Y(points.at(-1).value)} r="4" fill="var(--ink)" stroke="var(--ground)" strokeWidth="2" />}
         </svg>
       )}
       {shown && <Tip x={X(shown.x)} width={width}><b>{money(shown.value)}</b>{floor && <><br />{money(Math.max(0, shown.value - floor[hover]))} above the floor</>}<br />{shown.title}</Tip>}

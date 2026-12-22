@@ -157,6 +157,27 @@ test.describe('saving', () => {
     await page.reload()
     await expect(page.locator('.chart-readout')).toContainText('EMA 50')
   })
+
+  test('sessions are shaded, even for someone whose saved settings say off, until they turn one off', async ({ desk, db, page }) => {
+    save(db, [])
+    const saved = db.tables.user_settings
+    saved.sessions = { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false }
+    saved.indicators.__workspace.rules = { symbol: 'ES=F' } // from the old backtest page
+    await desk.open()
+    const shown = async () => {
+      await page.getByRole('button', { name: 'Indicators' }).click()
+      await page.getByRole('button', { name: /^Sessions/ }).click()
+      return Promise.all(['Asia', 'London', 'New York'].map((name) => page.getByRole('checkbox', { name: new RegExp(`^${name}`) }).isChecked()))
+    }
+    expect(await shown()).toEqual([true, true, true])
+    await page.getByRole('checkbox', { name: /^London/ }).uncheck()
+    await page.clock.fastForward(1500)
+    await expect.poll(() => db.tables.user_settings.sessions).toMatchObject({ asia: true, london: false, ny: true })
+    expect(db.workspace.rules).toEqual({ symbol: 'ES=F' })
+    await page.evaluate(() => localStorage.removeItem('es-academy-v2'))
+    await page.reload()
+    expect(await shown()).toEqual([true, false, true])
+  })
 })
 
 test.describe('signed out', () => {
@@ -213,9 +234,9 @@ test('search opens pages and symbols from the keyboard', async ({ desk, page }) 
   await expect(page.getByRole('button', { name: 'Change symbol' })).toContainText('NQ')
   await expect(page.locator('.symbol-button')).toContainText('24,000.00')
   await page.keyboard.press('Control+k')
-  await page.keyboard.type('backtest')
+  await page.keyboard.type('dash')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Backtest' })).toBeVisible()
+  await expect(balance(page)).toBeVisible()
 })
 
 test('without a price feed, futures say they are simulated', async ({ desk, market, page }) => {
@@ -224,58 +245,17 @@ test('without a price feed, futures say they are simulated', async ({ desk, mark
   await expect(page.locator('.toolbar, .desk')).toContainText([/[Ss]imulated/])
 })
 
-test.describe('backtest', () => {
-  test('runs, sorts, filters, focuses and exports', async ({ desk, page }) => {
-    await desk.open('backtest')
-    await page.getByRole('radio', { name: '1m' }).click()
-    await page.getByRole('button', { name: 'Remove rule 2' }).click()
-    const form = page.getByRole('form', { name: 'Rules' })
-    await desk.fill(form, 'Stop loss', 3)
-    await desk.fill(form, 'Target', 3)
-    await page.getByRole('button', { name: 'Run backtest' }).click()
-    await expect(page.getByRole('img', { name: /Balance over the test/ })).toBeVisible()
-    await page.getByRole('tab', { name: 'Trades' }).click()
-    const rows = page.locator('.backtest-trades tbody tr')
-    await expect(rows.first()).toBeVisible()
-    const net = async () => Number((await page.getByTestId('backtest-net').textContent()).replace('−', '-').replace(/[+$,]/g, ''))
-    const profits = async () => (await rows.locator('td:nth-child(4)').allTextContents()).map((t) => Number(t.replace('−', '-').replace(/[+$,]/g, '')))
-    const all = await profits()
-    expect(all.reduce((a, b) => a + b, 0)).toBeCloseTo(await net(), 2)
-    await page.getByRole('button', { name: 'Profit', exact: true }).click()
-    expect(await profits()).toEqual([...all].sort((a, b) => a - b))
-    await page.getByRole('radio', { name: 'Won' }).click()
-    expect((await profits()).every((p) => p > 0)).toBe(true)
-    await page.getByRole('radio', { name: 'All' }).click()
-    await rows.first().click()
-    await expect(page.getByRole('heading', { name: /ES, trade \d+/ })).toBeVisible()
-    await page.getByRole('button', { name: 'Show all trades' }).press('Enter')
-    await expect(page.getByLabel('Show candles as')).toBeFocused()
-    const download = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Download CSV' }).click()
-    expect((await download).suggestedFilename()).toBe('backtest-es-1m.csv')
-    await desk.fill(form, 'Target', 5)
-    await expect(page.locator('.results')).toContainText('You’ve changed the rules since this run')
-  })
-
-  test('says what is wrong with a rule and remembers the draft', async ({ desk, page }) => {
-    await desk.open('backtest')
-    const form = page.getByRole('form', { name: 'Rules' })
-    await form.getByLabel('Period', { exact: true }).fill('')
-    await expect(form.getByRole('alert').first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Run backtest' })).toBeDisabled()
-    await expect(form).toContainText('Rule 1 needs fixing first.')
-    await desk.fill(form, 'Period', 50)
-    await page.getByRole('link', { name: 'Practice' }).click()
-    await page.getByRole('link', { name: 'Backtest' }).click()
-    await expect(form.getByLabel('Period', { exact: true })).toHaveValue('50')
-  })
+test('an old link to the backtest page opens the dashboard', async ({ desk, page }) => {
+  await desk.open('backtest')
+  await expect(balance(page)).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText(['Dashboard', 'Practice'])
 })
 
 for (const width of [360, 768, 1024]) {
   test(`nothing scrolls sideways at ${width}px`, async ({ desk, db, page }) => {
     await page.setViewportSize({ width, height: 800 })
     save(db, Array.from({ length: 14 }, (_, i) => trade(i, i % 3 ? 400 : -300, `2026-12-${String(1 + i).padStart(2, '0')}T15:00:00Z`)))
-    for (const tab of ['dashboard', 'practice', 'backtest']) {
+    for (const tab of ['dashboard', 'practice']) {
       await desk.open(tab)
       await page.waitForTimeout(400)
       expect(await page.evaluate(() => document.documentElement.scrollWidth), tab).toBeLessThanOrEqual(width)
@@ -296,7 +276,7 @@ test('nothing scrolls sideways on a phone with text at twice the size', async ({
   await chrome.send('Page.enable')
   await chrome.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } })
   save(db, Array.from({ length: 6 }, (_, i) => trade(i, i % 3 ? 400 : -300, `2026-12-${String(1 + i).padStart(2, '0')}T15:00:00Z`)))
-  for (const tab of ['dashboard', 'practice', 'backtest']) {
+  for (const tab of ['dashboard', 'practice']) {
     await desk.open(tab)
     await page.waitForTimeout(400)
     expect(await page.evaluate(() => document.documentElement.scrollWidth), tab).toBeLessThanOrEqual(390)

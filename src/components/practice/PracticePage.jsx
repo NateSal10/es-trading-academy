@@ -46,7 +46,7 @@ export default function PracticePage() {
 
   const drawings = useMemo(() => allDrawings.filter((d) => d.symbol === symbol), [allDrawings, symbol])
   const studies = useStudies(candles, symbol)
-  const zones = useZones(candles, seconds)
+  const zones = useZones(candles, seconds, isFuture(symbol))
   const lines = useMemo(() => orderLines({ order, ticket, symbol, last, dragged }), [order, ticket, symbol, last, dragged])
 
   useReplayClock()
@@ -118,7 +118,7 @@ export default function PracticePage() {
           )}
           {feed.stale && !replay && <span className="small quiet">Reconnecting…</span>}
           {!replay && !desk.simulated && !feed.stale && isFuture(symbol) && <Market />}
-          <Indicators seconds={seconds} button={named(Activity, 'Indicators')} />
+          <Indicators seconds={seconds} futures={isFuture(symbol)} button={named(Activity, 'Indicators')} />
           <Popover label={picked ? `Draw: ${picked.label.toLowerCase()} picked` : 'Draw'} button={named(Pencil, 'Draw')} className={`btn btn-small btn-plain${picked ? ' btn-on' : ''}`} align="end">
             {(close) => (
               <>
@@ -233,7 +233,7 @@ function useStudies(candles, symbol) {
   }, [candles, on, symbol])
 }
 
-function useZones(candles, seconds) {
+function useZones(candles, seconds, futures) {
   const layers = useStore((s) => s.layers)
   const sessions = useStore((s) => s.sessions)
   const openingBox = useStore((s) => s.openingBox)
@@ -248,11 +248,11 @@ function useZones(candles, seconds) {
     if (layers.liq) zones.levels.push(...liquidityLevels(candles).map((z) => ({ ...z, label: z.side === 'up' ? 'Lows' : 'Highs' })))
     if (openingBox && seconds <= 900) zones.boxes.push(...openingBoxes(candles).map((z) => ({ ...z, label: '8:00 range', outline: true })))
     if (seconds <= 3600) {
-      const alphas = { asia: 0.035, london: 0.065, ny: 0.1 }
       for (const [id, session] of Object.entries(SESSIONS)) {
-        if (!sessions[id] && !sessions[`${id}HL`]) continue
+        const shade = sessions[id] && futures // stocks only trade in one session, so there is nothing to tell apart
+        if (!shade && !sessions[`${id}HL`]) continue
         const runs = sessionRuns(candles, session)
-        if (sessions[id]) zones.bands.push(...runs.map((r) => ({ start: r.start, end: r.end + seconds, alpha: alphas[id], label: session.label })))
+        if (shade) zones.bands.push(...runs.map((r) => ({ start: r.start, end: r.end + seconds, color: session.color, label: session.label })))
         const latest = runs.at(-1)
         if (sessions[`${id}HL`] && latest) {
           zones.levels.push(
@@ -268,7 +268,7 @@ function useZones(candles, seconds) {
       }
     }
     return zones
-  }, [candles, seconds, layers, sessions, openingBox])
+  }, [candles, seconds, futures, layers, sessions, openingBox])
 }
 
 /** The horizontal lines for whatever order is on the chart: a draft, a waiting order, or a position. */

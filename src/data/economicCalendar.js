@@ -37,11 +37,3 @@ export const EVENTS_BY_DATE = {}
 for (const { dates, ...event } of Object.values(EVENTS)) {
   for (const date of dates.trim().split(/\s+/)) (EVENTS_BY_DATE[date] ??= []).push({ date, ...event })
 }
-
-const ORDERED = Object.keys(EVENTS_BY_DATE).sort()
-
-/** The next release on or after a date, or null once the list runs out. */
-export function nextEvent(date) {
-  const found = ORDERED.find((d) => d >= date)
-  return found ? EVENTS_BY_DATE[found][0] : null
-}

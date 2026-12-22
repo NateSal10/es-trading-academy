@@ -29,6 +29,7 @@ export class Layer {
         const from = scale.logicalToCoordinate(whole)
         return from == null || whole === index ? from : from + (scale.logicalToCoordinate(whole + 1) - from) * (index - whole)
       },
+      half: () => this.chart.timeScale().options().barSpacing / 2,
     }
   }
 
@@ -57,41 +58,44 @@ export const paintZones = (...args) => zones(false, ...args)
 /** Their names, which go in front so candles and lines don't run through them. */
 export const paintZoneLabels = (...args) => zones(true, ...args)
 
-function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [], levels = [], colors }) {
+function zones(naming, ctx, { width, height }, { x, y, half }, { bands = [], boxes = [], levels = [], colors }) {
   ctx.font = FONT
   ctx.textBaseline = 'top'
 
   // Labels take turns: one that would land on another, or under the readout along the top, is left out.
   const taken = []
-  const write = (text, left, top) => {
+  const write = (text, left, top, backed = true) => {
     const right = left + ctx.measureText(text).width
     if (top < 26 || taken.some((t) => left < t.right + 4 && right + 4 > t.left && top < t.top + 13 && top + 13 > t.top)) return
     taken.push({ left, right, top })
-    ctx.globalAlpha = 0.85
-    ctx.fillStyle = colors.ground
-    ctx.fillRect(left - 3, top - 2, right - left + 6, 14)
-    ctx.globalAlpha = 1
+    if (backed) {
+      ctx.globalAlpha = 0.85
+      ctx.fillStyle = colors.ground
+      ctx.fillRect(left - 3, top - 2, right - left + 6, 14)
+      ctx.globalAlpha = 1
+    }
     ctx.fillStyle = colors.ink2
     ctx.fillText(text, left, top)
   }
 
   for (const b of bands) {
-    const left = Math.max(0, x(b.start))
-    const right = Math.min(width, x(b.end))
+    // `x` is the middle of a candle. A band takes in the whole of its first one, and stops short of the next session's.
+    const left = Math.max(0, x(b.start) - half())
+    const right = Math.min(width, x(b.end) - half())
     if (right <= left) continue
     if (naming) { /* only the name, below */ } else if (b.strip) {
       ctx.fillStyle = colors.amber
       ctx.globalAlpha = 0.5
       ctx.fillRect(left, height - 5, right - left, 5)
     } else {
-      ctx.fillStyle = colors.ink
-      ctx.globalAlpha = b.alpha
+      ctx.fillStyle = colors[b.color]
+      ctx.globalAlpha = colors.shade
       ctx.fillRect(left, 0, right - left, height)
     }
     ctx.globalAlpha = 1
-    const row = b.strip ? height - 20 : height - 36
+    const row = b.strip ? height - 20 : height * 0.86 + 3 // just under the lowest candle or order line, where the scale leaves its margin
     const w = ctx.measureText(b.label).width
-    if (naming && right - left > w + 10) write(b.label, left + 5, row)
+    if (naming && right - left > w + 10) write(b.label, left + 5, row, !!b.strip)
   }
 
   const boxLabels = []

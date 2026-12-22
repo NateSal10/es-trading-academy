@@ -15,7 +15,6 @@ import ErrorBoundary from './components/ErrorBoundary'
 const AuthPage = lazy(() => import('./components/auth/AuthPage'))
 const DashboardPage = lazy(() => import('./components/dashboard/DashboardPage'))
 const PracticePage = lazy(() => import('./components/practice/PracticePage'))
-const BacktestPage = lazy(() => import('./components/backtest/BacktestPage'))
 
 function Notice({ title, children, action }) {
   return <main className="center"><div><h1>{title}</h1><p className="quiet">{children}</p>{action}</div></main>
@@ -94,7 +93,6 @@ function Workspace({ auth, userId }) {
         <Suspense fallback={<main className="center"><p className="quiet">Loading…</p></main>}>
           {tab === 'dashboard' && <DashboardPage />}
           {tab === 'practice' && <PracticePage />}
-          {tab === 'backtest' && <BacktestPage />}
         </Suspense>
       </ErrorBoundary>
       <TradeRunner />

@@ -14,7 +14,8 @@ import { cleanAccounts, cleanDrawings, cleanTrades, migratePersisted } from './m
 
 const DEFAULT_INDICATORS = { vwap: false, ema9: false, ema21: false, ema50: false, rsi: false, volume: true }
 const DEFAULT_LAYERS = { fvg: false, ob: false, liq: false }
-const DEFAULT_SESSIONS = { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false }
+const SHADED = { asia: true, london: true, ny: true, shaded: true }
+const DEFAULT_SESSIONS = { ...SHADED, asiaHL: false, londonHL: false, nyHL: false, killZones: false }
 
 const freshData = () => ({
   accounts: defaultAccounts(),
@@ -27,8 +28,14 @@ const freshData = () => ({
   magnet: false,
   openingBox: false,
   watchlist: FUTURES_SYMBOLS,
-  rules: null, // the backtest page's current rule set
+  rules: null, // what someone last set up on the old backtest page, carried along so it isn't lost
 })
+
+/**
+ * Sessions used to start unshaded, so what is saved says "off" for people who never chose that.
+ * Turn them on once. `shaded` marks settings saved since, where off means off.
+ */
+const withSessions = (saved) => ({ ...DEFAULT_SESSIONS, ...saved, ...(!saved?.shaded && SHADED) })
 
 /** Fill gaps in saved data so a missing or malformed field can't break a screen. */
 function complete(data) {
@@ -41,7 +48,7 @@ function complete(data) {
     drawings: cleanDrawings(data?.drawings),
     indicators: { ...DEFAULT_INDICATORS, ...data?.indicators },
     layers: { ...DEFAULT_LAYERS, ...data?.layers },
-    sessions: { ...DEFAULT_SESSIONS, ...data?.sessions },
+    sessions: withSessions(data?.sessions),
     magnet: !!data?.magnet,
     openingBox: !!data?.openingBox,
     watchlist: Array.isArray(data?.watchlist) ? data.watchlist.filter((s) => typeof s === 'string') : base.watchlist,
@@ -339,7 +346,6 @@ const useStore = create(
         )),
         removeFromWatchlist: (symbol) => change({ settings: ['watchlist'] }, (s) => ({ watchlist: s.watchlist.filter((w) => w !== symbol) })),
 
-        setRules: (rules) => change({ settings: ['rules'] }, { rules }),
       }
     },
     {

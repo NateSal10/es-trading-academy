@@ -25,10 +25,6 @@ export function profit(order, exit) {
   return round((exit - order.entry) * dir(order.side) * pointValue(order.symbol) * order.contracts)
 }
 
-export function riskDollars(order) {
-  return round(Math.abs(order.entry - (order.initialSl ?? order.sl)) * pointValue(order.symbol) * order.contracts)
-}
-
 export function rFor(order, exit) {
   const risk = Math.abs(order.entry - (order.initialSl ?? order.sl))
   return risk > 0 ? Math.round((((exit - order.entry) * dir(order.side)) / risk) * 100) / 100 : 0
