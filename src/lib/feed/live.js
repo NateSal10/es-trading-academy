@@ -1,7 +1,7 @@
 import { candleStart } from './candles'
 import { isFuture } from '../instruments'
-import { isOpen } from '../market'
-import { barDay, etParts, tradingDay } from '../time'
+import { isOpen, stocksOpen } from '../market'
+import { barDay, tradingDay } from '../time'
 
 /**
  * Bring a chart's candles up to the latest 1-minute price, so the last candle and the price you
@@ -55,7 +55,5 @@ export function withLatest(candles, minutes, seconds, futures = true) {
  */
 export function canTrade(symbol, bar, now) {
   if (!bar || now - bar.time >= 30 * 60) return false
-  if (isFuture(symbol)) return isOpen(now)
-  const { minutes, weekday } = etParts(now)
-  return weekday > 0 && weekday < 6 && minutes >= 9 * 60 + 30 && minutes < 16 * 60
+  return isFuture(symbol) ? isOpen(now) : stocksOpen(now)
 }

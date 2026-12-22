@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { etParts, etToUnix, tradingDay } from '../src/lib/time'
-import { marketStatus, sessionRuns, SESSIONS } from '../src/lib/market'
+import { marketStatus, sessionRuns, SESSIONS, stocksOpen } from '../src/lib/market'
 import { withLatest } from '../src/lib/feed/live'
 import { frontMonth } from '../src/lib/feed/contract'
 import { aggregate, mergeCandles, parseYahoo } from '../src/lib/feed/candles'
@@ -47,6 +47,11 @@ describe('market status', () => {
     expect(marketStatus(at('2026-12-24T18:15:00Z')).minutesLeft).toBe((3 * 24 + 4) * 60 + 45) // Sunday at 6 PM
     expect(marketStatus(at('2027-01-18T18:00:00Z')).minutesLeft).toBe(300)
   })
+  it.each([
+    ['2026-12-22T14:29:00Z', false], ['2026-12-22T14:30:00Z', true], ['2026-12-22T20:59:00Z', true], ['2026-12-22T21:00:00Z', false],
+    ['2026-12-24T17:59:00Z', true], ['2026-12-24T18:00:00Z', false], // closes at 1 on Christmas Eve
+    ['2026-11-26T16:00:00Z', false], ['2026-12-25T16:00:00Z', false], ['2026-12-26T16:00:00Z', false],
+  ])('stocks at %s: %s', (iso, open) => expect(stocksOpen(at(iso))).toBe(open))
   it('counts down', () => expect(marketStatus(at('2026-12-22T20:30:00Z')).minutesLeft).toBe(30))
 })
 

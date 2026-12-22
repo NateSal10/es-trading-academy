@@ -4,7 +4,7 @@ const SHUT = 0
 
 /**
  * Days CME equity-index futures stop early, by the ET minute they stop, or don't trade at all.
- * Only used for the market status. CME confirms exact times about two weeks ahead, at
+ * Stock hours are worked out from these too, in lib/market.js. CME confirms exact times about two weeks ahead, at
  * cmegroup.com/trading-hours, so check these against it when adding the next year.
  */
 export const EXCHANGE_HOLIDAYS = {

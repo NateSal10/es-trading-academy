@@ -143,6 +143,13 @@ describe('stop-limit orders', () => {
     const o = place({ type: 'stop_limit', trigger: 5005, entry: 5006, sl: 4996, tp: 5026 })
     expect(advance(o, bar(5000, 5007, 4999, 5006)).order).toMatchObject({ status: 'open', entry: 5005 })
   })
+  it('assume the worse when one bar covers the trigger, the limit and the stop', () => {
+    expect(advance(pullback(), bar(5000, 5011, 4993, 5006)).trade).toMatchObject({ entry: 5005, exit: 4995, reason: 'stop', pnl: -500 })
+    const short = place({ side: 'SHORT', type: 'stop_limit', trigger: 4990, entry: 4995, sl: 5005, tp: 4975 })
+    expect(advance(short, bar(5000, 5007, 4989, 4994)).trade).toMatchObject({ entry: 4995, exit: 5005, reason: 'stop', pnl: -500 })
+    // Opening beyond the stop and climbing from there isn't a loss: the low came first.
+    expect(advance(pullback(), bar(4994, 5011, 4993, 5008))).toMatchObject({ trade: null, order: { status: 'working', triggered: true } })
+  })
   it('are left behind by a gap past the limit', () => {
     const o = place({ type: 'stop_limit', trigger: 5005, entry: 5006, sl: 4996, tp: 5026 })
     expect(advance(o, bar(5010, 5012, 5009, 5011)).order).toMatchObject({ status: 'working', triggered: true })

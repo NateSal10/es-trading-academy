@@ -45,8 +45,9 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 - A trade stays on the contract month and price source it was opened on (`samePrices`, `pinContract`).
 - A trailing stop only moves on what earlier bars did.
 - Moving a waiting order goes through `moveOrder`, which shifts the stop and target by the change in `expectedFill`, so its risk never changes. The drag preview uses it too.
-- `canTrade` decides whether live orders are possible. Yahoo runs about 10 minutes behind, so prices still arriving doesn't mean the market is open.
-- Replay shows finished candles only, so it leaves out the newest one, and passes every skipped candle through the engine.
+- Size limits use `expectedFill`, not the price typed, and are checked again when a waiting order moves.
+- `canTrade` decides whether live orders are possible. Stocks have their own hours and early closes (`stocksOpen`). Yahoo runs about 10 minutes behind, so prices still arriving doesn't mean the market is open.
+- Replay shows finished candles only, judged by when they were fetched (`updatedAt`) and not by the time now. It waits for fresh candles after a change of timeframe, and passes every skipped candle through the engine.
 - Yahoo's hourly candles start on the hour for futures and at 9:30 for stocks (`candleStart`).
 
 **Saving**

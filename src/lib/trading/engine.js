@@ -173,8 +173,9 @@ function tryFill(order, bar) {
     // The limit is at or through the trigger, so it is marketable the moment the trigger trades.
     return { order: open(triggered, order.trigger, bar.time), rest: spanOf(order.trigger, extreme, ...dipped, bar.close) }
   }
-  // The limit sits back behind the trigger. We only know price returned to it if the bar closed there.
-  if (beyond(order.entry, bar.close)) {
+  // The limit sits back behind the trigger. We only know price returned to it if the bar closed there,
+  // but if the bar also reached the stop, assume it filled on the way.
+  if (beyond(order.entry, bar.close) || dipped.length) {
     return { order: open(triggered, order.entry, bar.time), rest: spanOf(order.entry, ...dipped, bar.close) }
   }
   return { order: triggered }

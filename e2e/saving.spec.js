@@ -180,12 +180,12 @@ test.describe('the first open after upgrading', () => {
     db.failing = false
     await signIn(page, db, OTHER)
     await expect.poll(() => all[OTHER.id].user_settings?.indicators.__workspace.accounts.map((a) => a.name)).toEqual(['Prop 50K', 'Paper'])
-    expect(all[OTHER.id].paper_accounts.trades).toEqual([])
+    await expect.poll(() => all[OTHER.id].paper_accounts?.trades).toEqual([]) // saved just after the account list
     await signOut(page)
     await signIn(page, db, USER)
     await expect(switcher(page)).toContainText('My funded$50,300')
     await expect.poll(() => all[USER.id].user_settings.indicators.__workspace?.accounts.map((a) => a.name)).toContain('My funded')
-    expect(all[USER.id].paper_accounts.trades.map((t) => t.id)).toEqual(['one', 'two'])
+    await expect.poll(() => all[USER.id].paper_accounts.trades.map((t) => t.id)).toEqual(['one', 'two'])
   })
 
   test('two tabs on a poor connection keep a trade made in one of them', async ({ desk, market, page, db }) => {

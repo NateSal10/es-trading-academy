@@ -49,7 +49,7 @@ export default function Ticket({ desk, summary }) {
   const long = ticket.side === 'LONG'
   const tick = tickSize(symbol)
   const draft = draftOrder(ticket, symbol, last)
-  const limit = maxSize(summary.account, summary.balance, futures, draft?.entry ?? last)
+  const limit = maxSize(summary.account, summary.balance, futures, draft ? expectedFill(draft, last) : last)
   const problem = contracts > limit
     ? { field: 'contracts', message: futures ? `${summary.account.name} can hold ${limit} at most.` : `${limit.toLocaleString('en-US')} at most, which is four times this balance.` }
     : draft ? checkOrder(draft, last) : { field: 'entry', message: 'Enter a price for the order.' }

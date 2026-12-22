@@ -72,11 +72,22 @@ export const samePrices = (order, { source, contract }) =>
 
 /**
  * Candles that can't change any more, which is all a replay may show. Yahoo runs about ten minutes
- * behind, so the newest one counts as still forming until well after it should have ended.
+ * behind, so the newest one counts as still forming unless it was fetched well after it should have
+ * ended. What matters is when it was fetched, not what time it is now.
  */
-const finished = (candles, seconds) => {
+const finished = ({ candles, updatedAt }, seconds) => {
   const last = candles.at(-1)
-  return last && last.time + seconds > Date.now() / 1000 - 1800 ? candles.slice(0, -1) : candles
+  return last && last.time + seconds > updatedAt / 1000 - 1800 ? candles.slice(0, -1) : candles
+}
+
+/** Why an order is too big for its account at the price it should fill at, or null. */
+function tooBig(order, last) {
+  const { accounts, trades } = useStore.getState()
+  const account = accounts.find((a) => a.id === order.accountId)
+  if (!account) return null
+  const futures = isFuture(order.symbol)
+  const limit = maxSize(account, summarize(account, trades).balance, futures, expectedFill(order, last))
+  return order.contracts > limit ? `This account can hold ${limit} ${unitName(order.symbol, limit)} at most${futures ? '' : ' at that price'}.` : null
 }
 
 const NOTHING = { order: null, cursor: null, changedAt: 0 }
@@ -221,17 +232,14 @@ const useDesk = create(
           if (order) return 'You already have an order on.'
           if (blocked) return blocked
           if (replay && replay.index >= replay.candles.length) return 'Replay has reached the end of its prices. Go back to trade.'
-          const store = useStore.getState()
-          const account = store.accounts.find((a) => a.id === store.activeAccountId)
+          const accountId = useStore.getState().activeAccountId
           const draft = draftOrder(ticket, symbol, last)
           if (!draft) return 'Choose buy or sell first.'
-          const problem = validateOrder(draft, last)
+          const problem = validateOrder(draft, last) ?? tooBig({ ...draft, accountId }, last)
           if (problem) return problem
-          const limit = maxSize(account, summarize(account, store.trades).balance, isFuture(symbol), draft.entry)
-          if (draft.contracts > limit) return `This account can hold ${limit} ${unitName(symbol, limit)} at most.`
           if (!replay && contract) pinContract(symbol, contract)
           const placed = placeOrder({
-            ...draft, accountId: account.id, mode: replay ? 'replay' : 'live', source, contract,
+            ...draft, accountId, mode: replay ? 'replay' : 'live', source, contract,
           }, last, bar.time)
           set((s) => ({
             order: placed, cursor: cursorAt(bar), result: null, drawTool: null,
@@ -271,8 +279,9 @@ const useDesk = create(
           if (!working && ('entry' in patch || 'trigger' in patch)) return null
           const next = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, typeof v === 'number' && k !== 'trail' ? roundToTick(v, order.symbol) : v]))
           if ('sl' in next) next.trailed = false // placed by hand now
-          let amended = 'entry' in next || 'trigger' in next ? moveOrder(order, next, last) : { ...order, ...next }
-          const problem = working ? validateOrder(amended, last) : validateExits(order, next, last)
+          const moved = 'entry' in next || 'trigger' in next
+          let amended = moved ? moveOrder(order, next, last) : { ...order, ...next }
+          const problem = working ? validateOrder(amended, last) ?? (moved ? tooBig(amended, last) : null) : validateExits(order, next, last)
           if (problem) return problem
           if (working) amended = fillIfBetter(amended, last, bar?.time)
           set({ order: amended })
@@ -307,9 +316,10 @@ const useDesk = create(
           const bar = replay.candles[replay.index - 1]
           return bar ? bar.time + replay.seconds : null
         },
-        startReplay: ({ candles: all, source, contract }, index) => {
+        startReplay: (feed, index) => {
+          const { source, contract } = feed
           const { order, timeframe } = get()
-          const candles = finished(all, TIMEFRAMES[timeframe].seconds)
+          const candles = finished(feed, TIMEFRAMES[timeframe].seconds)
           if (order) {
             toast('Close your live trade before starting a replay.', { tone: 'warn' })
             return
@@ -325,10 +335,11 @@ const useDesk = create(
           ticket: { ...s.ticket, side: null, entry: null, trigger: null },
         })),
         /** Candles for a new symbol or timeframe are in. Pick up at the same moment, showing only finished bars. */
-        resumeReplay: ({ candles: all, source, contract }) => set((s) => {
+        resumeReplay: (feed) => set((s) => {
           if (!s.replay?.waiting) return {}
+          const { source, contract } = feed
           const { seconds } = TIMEFRAMES[s.timeframe]
-          const candles = finished(all, seconds)
+          const candles = finished(feed, seconds)
           let index = 0
           if (candles[0].time > s.replay.clock) {
             toast('These candles don’t go back that far, so replay moved to where they start.', { tone: 'warn' })

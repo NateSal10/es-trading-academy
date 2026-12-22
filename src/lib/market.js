@@ -41,6 +41,17 @@ export function marketStatus(ts) {
 
 export const isOpen = (ts) => marketStatus(ts).phase !== 'closed'
 
+/**
+ * Whether US stocks are trading. On the days futures stop at 1:15 stocks stop at 1, and on every
+ * other day futures close early, stocks don't open at all.
+ */
+export function stocksOpen(ts) {
+  const { date, minutes, weekday } = etParts(ts)
+  const early = EXCHANGE_HOLIDAYS[date]
+  const close = early == null ? CLOSE : early > 13 * 60 ? 13 * 60 : 0
+  return weekday > 0 && weekday < 6 && minutes >= OPEN && minutes < close
+}
+
 // One definition of each session, in ET minutes past midnight. Asia starts the evening before.
 export const SESSIONS = {
   asia:   { label: 'Asia',     start: 20 * 60, end: 3 * 60,  hours: '8 PM – 3 AM' },

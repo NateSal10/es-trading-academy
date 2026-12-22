@@ -89,3 +89,20 @@ test('the newest candle is left out, because it may not have finished', async ({
   await page.getByRole('radio', { name: '15m', exact: true }).click()
   await expect(page.locator('.chart-readout')).toContainText('10:15')
 })
+
+test('switching to a timeframe looked at hours ago waits for its new candles', async ({ market, page }) => {
+  await page.getByRole('button', { name: 'Leave replay' }).click()
+  await page.getByRole('radio', { name: '15m', exact: true }).click()
+  await expect(page.locator('.chart-readout')).toContainText('10:30')
+  await page.getByRole('radio', { name: '1m', exact: true }).click()
+  for (let i = 1; i <= 90; i++) market.bars.push({ time: market.now + i * 60, open: 6000 + i, high: 6001 + i, low: 6000 + i, close: 6001 + i, volume: 100 })
+  market.now += 90 * 60
+  await page.clock.fastForward(90 * 60000)
+  await expect(page.locator('.symbol-button')).toContainText('6,091.00')
+  await page.getByRole('button', { name: 'Replay' }).click()
+  await page.locator('.replay-scrub').press('End')
+  await page.getByRole('radio', { name: '15m', exact: true }).click()
+  // Up to noon on 1-minute candles, so the last whole quarter hour starts at 11:45.
+  await expect(page.locator('.chart-readout')).toContainText('11:45')
+  await expect(page.locator('.chart-readout')).toContainText('C 6,090.00')
+})

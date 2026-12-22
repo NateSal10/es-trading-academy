@@ -67,6 +67,8 @@ class Feed {
   getSnapshot = () => this.snapshot
 
   start() {
+    // An outage last time says nothing about now. The first request will tell.
+    if (this.snapshot.stale) this.snapshot = { ...this.snapshot, stale: false }
     this.tick()
     this.timer = setInterval(() => this.tick(), this.config.poll)
     document.addEventListener('visibilitychange', this.onVisible)

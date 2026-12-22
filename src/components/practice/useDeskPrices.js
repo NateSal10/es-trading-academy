@@ -30,9 +30,10 @@ export function useDeskPrices() {
   const now = useNow(5000)
   const { seconds } = TIMEFRAMES[timeframe]
 
-  // A new symbol or timeframe was picked mid-replay; carry on once its candles are here.
+  // A new symbol or timeframe was picked mid-replay; carry on once its candles are here. Ones left
+  // from an earlier look may be hours old, so wait for the refresh, unless that has failed.
   useEffect(() => {
-    if (replay?.waiting && feed.status === 'ready') useDesk.getState().resumeReplay(feed)
+    if (replay?.waiting && feed.status === 'ready' && (feed.stale || Date.now() - feed.updatedAt < LATE)) useDesk.getState().resumeReplay(feed)
   }, [replay?.waiting, feed])
 
   const live = useMemo(
