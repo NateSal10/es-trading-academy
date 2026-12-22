@@ -1,0 +1,20 @@
+.auth { flex: 1; display: grid; }
+.auth-form { display: grid; grid-template-rows: auto 1fr; padding: 24px 28px; }
+.auth .brand span { display: inline; }
+.auth-inner { width: 100%; max-width: 348px; margin: 0 auto; align-self: center; display: grid; gap: 22px; padding: 32px 0 12vh; }
+.auth-inner form { display: grid; gap: 16px; }
+.auth-inner h1 { font-size: 2rem; letter-spacing: -0.03em; margin-bottom: 8px; }
+.auth-inner .input { height: 46px; }
+.auth-inner form .btn { margin-top: 4px; }
+.auth-label, .auth-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.auth-label label { font-size: 0.8125rem; color: var(--ink-2); }
+.auth-links .link, .auth-label .link { min-height: 24px; }
+.auth-links .link { color: var(--ink-2); text-decoration: none; }
+.auth-links .link:hover { color: var(--ink); text-decoration: underline; }
+.auth-inner form + .btn { margin-top: -12px; }
+.auth-done { font-size: 1.0625rem; }
+@media (max-width: 47.5em) {
+  .auth-form { padding: 18px 20px; }
+  .auth-inner { align-self: start; padding-top: 9vh; }
+}
+@media (pointer: coarse) { .auth-links .link { min-height: 40px; } }
