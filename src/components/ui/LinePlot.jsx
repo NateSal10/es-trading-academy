@@ -9,15 +9,15 @@ const compact = (v) => (Math.abs(v) >= 10000
 
 /**
  * A balance over time. `points` are { x, value, title }, oldest first. `lines` are fixed levels
- * such as a target, { value, label, tone }. `floor` is a level per point that ends the account if
- * the balance touches it; the space above it is hatched, the same way the account rail shows it.
+ * such as a target, { value, label }. `floor` is a level per point that ends the account if the
+ * balance touches it; the space between them is shaded, because that is what is left to lose.
  */
 export default function LinePlot({ points, start, lines = [], floor = null, height = 240, step = false, label, onPick }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState(null)
   const clip = useId()
-  const left = 54
-  const right = 8
+  const left = 0
+  const right = 58 // the scale sits on the right, as it does on the price chart
   const top = 10
   const bottom = 8
   const values = points.map((p) => p.value)
@@ -37,13 +37,12 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
   for (let i = 1; i < points.length; i++) {
     path += step ? `H${X(points[i].x).toFixed(1)}V${Y(points[i].value).toFixed(1)}` : `L${X(points[i].x).toFixed(1)} ${Y(points[i].value).toFixed(1)}`
   }
-  const area = `${path}V${Y(start)}H${X(x0)}Z`
   // The floor steps up the moment a new high is made.
   let floorPath = ''
   if (floor) {
     floorPath = `M${X(x0).toFixed(1)} ${Y(floor[0]).toFixed(1)}`
     for (let i = 1; i < points.length; i++) floorPath += `H${X(points[i].x).toFixed(1)}V${Y(floor[i]).toFixed(1)}`
-    floorPath += `H${(X(x1) + 6).toFixed(1)}`
+    floorPath += `H${X(x1).toFixed(1)}`
   }
   const room = floor && `${path}${points.slice(0, -1).map((p, i) => `V${Y(floor[i]).toFixed(1)}H${X(p.x).toFixed(1)}`).reverse().join('')}Z`
   // Written under the lowest step it spans, so it never sits on the line.
@@ -68,38 +67,28 @@ export default function LinePlot({ points, start, lines = [], floor = null, heig
           {ticks(min, max).map((t) => (
             <g key={t}>
               <line x1={left} x2={width - right} y1={Y(t)} y2={Y(t)} stroke="var(--rule)" />
-              <text x={left - 8} y={Y(t) + 4} textAnchor="end">{compact(t)}</text>
+              <text x={width} y={Y(t) + 4} textAnchor="end">{compact(t)}</text>
             </g>
           ))}
-          <clipPath id={`${clip}a`}><rect x={0} y={0} width={width} height={Y(start)} /></clipPath>
-          <clipPath id={`${clip}b`}><rect x={0} y={Y(start)} width={width} height={height} /></clipPath>
-          {floor
-            ? (
-              <>
-                <pattern id={`${clip}h`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" x2="0" y1="0" y2="6" stroke="var(--room)" strokeWidth="3" /></pattern>
-                <clipPath id={`${clip}f`}><path d={`${floorPath}V0H${left}Z`} /></clipPath>
-                <path d={room} fill={`url(#${clip}h)`} clipPath={`url(#${clip}f)`} />
-                <path d={floorPath} fill="none" stroke="var(--red)" strokeWidth="2" />
-                <text x={width - right} textAnchor="end" className="plot-label" y={Math.min(height - 2, floorLabel + 16)}>Floor {money(floor.at(-1))}</text>
-              </>
-            )
-            : (
-              <>
-                <path d={area} fill="var(--blue)" opacity="0.12" clipPath={`url(#${clip}a)`} />
-                <path d={area} fill="var(--red)" opacity="0.12" clipPath={`url(#${clip}b)`} />
-              </>
-            )}
-          <line x1={left} x2={width - right} y1={Y(start)} y2={Y(start)} stroke="var(--rule-strong)" />
+          {!floor && <line x1={left} x2={width - right} y1={Y(start)} y2={Y(start)} stroke="var(--rule-strong)" />}
+          {floor && (
+            <>
+              <clipPath id={clip}><path d={`${floorPath}V0H${left}Z`} /></clipPath>
+              <path d={room} fill="var(--ink)" opacity="0.05" clipPath={`url(#${clip})`} />
+              <path d={floorPath} fill="none" stroke="var(--down)" strokeWidth="1.5" />
+              <text x={width - right} textAnchor="end" className="plot-label" y={Math.min(height - 2, floorLabel + 16)}>Floor {money(floor.at(-1))}</text>
+            </>
+          )}
           {near.map((l) => (
             <g key={l.label}>
-              <line x1={left} x2={width - right} y1={Y(l.value)} y2={Y(l.value)} stroke={`var(--${l.tone})`} strokeWidth="1.5" strokeDasharray="5 4" />
-              <text x={left + 6} className="plot-label" y={Y(l.value) + (near.some((o) => o !== l && o.value >= l.value && Y(l.value) - Y(o.value) < 20) ? 15 : -5)}>{l.label} {money(l.value)}</text>
+              <line x1={left} x2={width - right} y1={Y(l.value)} y2={Y(l.value)} stroke="var(--rule-strong)" strokeWidth="1.5" strokeDasharray="3 5" strokeLinecap="round" />
+              <text x={left} className="plot-label" y={Y(l.value) - 6}>{l.label} {money(l.value)}</text>
             </g>
           ))}
           <path d={path} fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinejoin="round" />
           {shown
-            ? <><line x1={X(shown.x)} x2={X(shown.x)} y1={top} y2={height - bottom} stroke="var(--rule-strong)" /><circle cx={X(shown.x)} cy={Y(shown.value)} r="4.5" fill="var(--ink)" stroke="var(--surface)" strokeWidth="2" /></>
-            : <circle cx={X(x1)} cy={Y(points.at(-1).value)} r="4" fill="var(--ink)" stroke="var(--surface)" strokeWidth="2" />}
+            ? <><line x1={X(shown.x)} x2={X(shown.x)} y1={top} y2={height - bottom} stroke="var(--rule-strong)" /><circle cx={X(shown.x)} cy={Y(shown.value)} r="4.5" fill="var(--ink)" stroke="var(--ground)" strokeWidth="2" /></>
+            : <circle cx={X(x1)} cy={Y(points.at(-1).value)} r="4" fill="var(--ink)" stroke="var(--ground)" strokeWidth={step ? 0 : 2} />}
         </svg>
       )}
       {shown && <Tip x={X(shown.x)} width={width}><b>{money(shown.value)}</b>{floor && <><br />{money(Math.max(0, shown.value - floor[hover]))} above the floor</>}<br />{shown.title}</Tip>}

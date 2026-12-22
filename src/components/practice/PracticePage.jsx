@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Eraser, Magnet, Minus, Play, Slash, Square } from 'lucide-react'
+import { Activity, Eraser, History, Magnet, Minus, Pencil, Slash, Square } from 'lucide-react'
 import '../../styles/practice.css'
 import useStore from '../../store'
 import useDesk, { draftOrder } from '../../store/desk'
@@ -8,19 +8,19 @@ import { useRetry } from '../../lib/feed/feed'
 import { TIMEFRAME_KEYS } from '../../lib/feed/candles'
 import { ema, rsi, vwap } from '../../lib/indicators'
 import { fairValueGaps, liquidityLevels, openingBoxes, orderBlocks } from '../../lib/chart/zones'
-import { KILL_ZONES, SESSIONS, sessionRuns } from '../../lib/market'
+import { KILL_ZONES, marketStatus, SESSIONS, sessionRuns } from '../../lib/market'
 import { isFuture, roundToTick, shortSymbol, tickSize } from '../../lib/instruments'
-import { signedMoney } from '../../lib/format'
+import { duration, signedMoney } from '../../lib/format'
 import { etParts, etToUnix } from '../../lib/time'
 import { expectedFill, moveOrder, profit } from '../../lib/trading/engine'
-import { catchFocus, isBusy, NARROW, releaseFocus, useMedia, useShortcutsOn } from '../../lib/hooks'
+import { catchFocus, isBusy, PHONE, releaseFocus, useMedia, useNow, useShortcutsOn } from '../../lib/hooks'
 import Chart from '../chart/Chart'
 import { useSummary } from '../accounts/useSummary'
 import { useDeskPrices } from './useDeskPrices'
 import Popover from '../ui/Popover'
-import { Segmented } from '../ui/fields'
+import { Segmented, Select } from '../ui/fields'
+import Indicators from './Indicators'
 import SymbolMenu from './SymbolMenu'
-import Layers from './Layers'
 import ReplayBar from './ReplayBar'
 import SidePanel from './SidePanel'
 
@@ -30,8 +30,6 @@ const TOOLS = [
   { id: 'line', label: 'Trend line', icon: Slash },
   { id: 'box', label: 'Box', icon: Square },
 ]
-const SNAP = { label: 'Snap to candle prices', icon: Magnet }
-const CLEAR = { label: 'Clear drawings', icon: Eraser }
 
 export default function PracticePage() {
   const desk = useDeskPrices()
@@ -91,7 +89,6 @@ export default function PracticePage() {
     const cleared = drawings
     useStore.getState().removeDrawings(cleared.map((d) => d.id))
     toast('Drawings cleared.', { action: { label: 'Undo', run: () => useStore.getState().restoreDrawings(cleared) } })
-    catchFocus(() => document.querySelector('.tools button'))
   }
 
   const beginReplay = () => {
@@ -99,33 +96,40 @@ export default function PracticePage() {
     catchFocus(() => document.querySelector('.replay-play'))
   }
 
-  const narrow = useMedia(NARROW)
-  const tools = (close) => (
-    <div className="tools" role="group" aria-label="Drawing">
-      {TOOLS.map((t) => <Tool key={t.id} tool={t} named={!!close} pressed={drawTool === t.id} onClick={() => { setDrawTool(t.id); close?.() }} />)}
-      <Tool tool={SNAP} named={!!close} pressed={magnet} onClick={() => useStore.getState().toggleMagnet()} />
-      {drawings.length > 0 && <Tool tool={CLEAR} named={!!close} onClick={clearDrawings} />}
-    </div>
-  )
+  const phone = useMedia(PHONE)
+  const frame = (t) => { setTimeframe(t); releaseFocus() }
+  // On a phone the icon says it, so everything fits on one row.
+  const named = (Icon, word) => (phone ? <Icon size={19} /> : word)
+  const picked = TOOLS.find((t) => t.id === drawTool)
 
   return (
     <main className="desk" data-replay={!!replay || undefined}>
       <h1 className="sr-only">Practice</h1>
       <div className="toolbar">
         <SymbolMenu symbol={symbol} last={last} />
-        <Segmented className="timeframes" label="Timeframe" value={timeframe} options={FRAMES} onChange={(t) => { setTimeframe(t); releaseFocus() }} />
-        <Layers seconds={seconds} />
-        {narrow
-          ? <Popover label={drawTool ? `Draw: ${TOOLS.find((t) => t.id === drawTool).label.toLowerCase()} picked` : 'Draw'} button={<>Draw<ChevronDown size={14} /></>} className={`btn btn-small${drawTool ? ' btn-on' : ''}`} panelClass="draw-panel">{tools}</Popover>
-          : tools()}
+        {phone
+          ? <div className="timeframe-menu"><Select label="Timeframe" hideLabel value={timeframe} options={FRAMES} onChange={frame} /></div>
+          : <Segmented className="timeframes" label="Timeframe" value={timeframe} options={FRAMES} onChange={frame} />}
         <div className="toolbar-end">
           {desk.simulated && (
-            <Popover label="About simulated prices" className="tag" align="end" button={<>Simulated<span className="wide-only"> prices</span></>}>
+            <Popover label="About simulated prices" className="btn btn-small" align="end" button={<>Simulated<span className="wide-only"> prices</span></>}>
               <p>Market data couldn’t be reached, so these prices are made up. The app keeps looking for real ones and switches over by itself. A live trade that’s still open then is cancelled.</p>
             </Popover>
           )}
-          {feed.stale && !replay && <span className="tag">Reconnecting</span>}
-          {!replay && <button type="button" className="btn btn-small" data-start-replay disabled={!feed.candles.length} onClick={beginReplay}><Play size={14} /><span className="replay-word">Replay</span></button>}
+          {feed.stale && !replay && <span className="small quiet">Reconnecting…</span>}
+          {!replay && !desk.simulated && !feed.stale && isFuture(symbol) && <Market />}
+          <Indicators seconds={seconds} button={named(Activity, 'Indicators')} />
+          <Popover label={picked ? `Draw: ${picked.label.toLowerCase()} picked` : 'Draw'} button={named(Pencil, 'Draw')} className={`btn btn-small btn-plain${picked ? ' btn-on' : ''}`} align="end">
+            {(close) => (
+              <>
+                {TOOLS.map((t) => <button key={t.id} type="button" className="menu-item" aria-pressed={drawTool === t.id} onClick={() => { setDrawTool(t.id); close() }}><t.icon size={17} />{t.label}</button>)}
+                <div className="menu-divider" />
+                <button type="button" className="menu-item" aria-pressed={magnet} onClick={() => useStore.getState().toggleMagnet()}><Magnet size={17} />Snap to candle prices</button>
+                {drawings.length > 0 && <button type="button" className="menu-item" onClick={() => { clearDrawings(); close() }}><Eraser size={17} />Clear drawings</button>}
+              </>
+            )}
+          </Popover>
+          {!replay && <button type="button" className="btn btn-small btn-plain" aria-label="Replay" title="Replay an earlier day" data-start-replay disabled={!feed.candles.length} onClick={beginReplay}>{named(History, 'Replay')}</button>}
         </div>
       </div>
 
@@ -147,11 +151,9 @@ export default function PracticePage() {
   )
 }
 
-/** A drawing tool: an icon in the toolbar, or with its name beside it in a menu. */
-function Tool({ tool, named, pressed, onClick }) {
-  return named
-    ? <button type="button" className="menu-item" aria-pressed={pressed} onClick={onClick}><tool.icon size={17} />{tool.label}</button>
-    : <button type="button" className="icon-btn" aria-label={tool.label} title={tool.label} aria-pressed={pressed} onClick={onClick}><tool.icon size={17} /></button>
+function Market() {
+  const status = marketStatus(useNow(30000))
+  return <span className="market small quiet num" title={`${status.nextLabel} in ${duration(status.minutesLeft)}`}>{status.label}</span>
 }
 
 function ChartState({ feed, symbol, retry, replaying }) {
@@ -222,8 +224,8 @@ function useStudies(candles, symbol) {
     const closes = candles.map((c) => c.close)
     return [
       on.volume && { id: 'volume', kind: 'volume', label: 'Volume' },
-      on.vwap && { id: 'vwap', kind: 'line', label: 'VWAP', color: 'ochre', values: vwap(candles, { futures: isFuture(symbol) }) },
-      on.ema9 && { id: 'ema9', kind: 'line', label: 'EMA 9', color: 'green', values: ema(closes, 9) },
+      on.vwap && { id: 'vwap', kind: 'line', label: 'VWAP', color: 'amber', values: vwap(candles, { futures: isFuture(symbol) }) },
+      on.ema9 && { id: 'ema9', kind: 'line', label: 'EMA 9', color: 'azure', values: ema(closes, 9) },
       on.ema21 && { id: 'ema21', kind: 'line', label: 'EMA 21', color: 'violet', values: ema(closes, 21) },
       on.ema50 && { id: 'ema50', kind: 'line', label: 'EMA 50', color: 'ink2', values: ema(closes, 50) },
       on.rsi && { id: 'rsi', kind: 'rsi', label: 'RSI 14', color: 'ink', values: rsi(closes, 14) },

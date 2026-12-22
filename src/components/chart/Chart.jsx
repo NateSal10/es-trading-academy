@@ -16,7 +16,7 @@ import { dragDrawing, hitDrawing, Layer, paintDrawings, paintEdges, paintZoneLab
 
 const GRAB = 7
 const wall = (time) => time + etOffset(time)
-const TOKENS = { surface: 'surface', ink: 'ink', ink2: 'ink-2', rule: 'rule', ruleStrong: 'rule-strong', blue: 'blue', red: 'red', yellow: 'yellow', violet: 'violet', ochre: 'ochre', green: 'green' }
+const TOKENS = { ground: 'ground', ink: 'ink', ink2: 'ink-2', rule: 'rule', ruleStrong: 'rule-strong', up: 'up', down: 'down', upFill: 'up-fill', downFill: 'down-fill', amber: 'amber', azure: 'azure', violet: 'violet' }
 const readColors = () => Object.fromEntries(Object.entries(TOKENS).map(([k, v]) => [k, token(v)]))
 
 /** Send only what changed: appending or updating the last bar is far cheaper than a full reload. */
@@ -59,12 +59,12 @@ export default function Chart({
     if (!node) return
     const chart = createChart(node, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, fontFamily: "'Archivo Variable', sans-serif", fontSize: 12, attributionLogo: false, panes: { enableResize: true } },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, fontFamily: "'Hanken Grotesk Variable', sans-serif", fontSize: 12, attributionLogo: false, panes: { enableResize: true } },
       crosshair: { mode: CrosshairMode.Normal },
       timeScale: { rightOffset: 6, minBarSpacing: 0.6, allowBoldLabels: false },
       rightPriceScale: { scaleMargins: { top: 0.1, bottom: 0.14 } },
     })
-    const series = chart.addSeries(CandlestickSeries, { borderVisible: true })
+    const series = chart.addSeries(CandlestickSeries, { borderVisible: false })
     const zoneLayer = new Layer(paintZones, 'bottom')
     const labelLayer = new Layer(paintZoneLabels, 'top')
     const drawingLayer = new Layer(paintDrawings, 'top')
@@ -88,14 +88,13 @@ export default function Chart({
     const c = readColors()
     api.chart.applyOptions({
       layout: { textColor: c.ink2, panes: { separatorColor: c.rule, separatorHoverColor: c.rule } },
-      grid: { vertLines: { color: `${c.rule}66` }, horzLines: { color: `${c.rule}66` } },
+      grid: { vertLines: { visible: false }, horzLines: { color: `${c.rule}88` } },
       crosshair: { vertLine: { color: c.ruleStrong, labelBackgroundColor: c.ink }, horzLine: { color: c.ruleStrong, labelBackgroundColor: c.ink } },
-      rightPriceScale: { borderColor: c.rule },
-      timeScale: { borderColor: c.rule },
+      rightPriceScale: { borderVisible: false },
+      timeScale: { borderVisible: false },
     })
     api.series.applyOptions({
-      upColor: c.surface, borderUpColor: c.blue, wickUpColor: c.blue,
-      downColor: c.red, borderDownColor: c.red, wickDownColor: c.red,
+      upColor: c.up, wickUpColor: c.up, downColor: c.down, wickDownColor: c.down,
       priceLineColor: c.ink2,
     })
   }, [api, theme])
@@ -161,14 +160,14 @@ export default function Chart({
           api.chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.88, bottom: 0 }, visible: false })
         } else if (study.kind === 'rsi') {
           s = api.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, priceFormat: { type: 'custom', formatter: (v) => (v === 30 || v === 70 ? String(v) : ''), minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1)
-          for (const level of [30, 70]) s.createPriceLine({ price: level, color: c.ruleStrong, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, axisLabelColor: c.ruleStrong, axisLabelTextColor: c.surface, title: '' })
+          for (const level of [30, 70]) s.createPriceLine({ price: level, color: c.ruleStrong, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, axisLabelColor: c.ruleStrong, axisLabelTextColor: c.ground, title: '' })
           api.chart.panes()[1]?.setStretchFactor(0.24)
           api.chart.panes()[0].setStretchFactor(1)
         } else s = api.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 })
         api.extra.set(study.id, s)
       }
       if (study.kind === 'volume') {
-        s.setData(candles.map((b) => ({ time: wall(b.time), value: b.volume, color: `${c.ruleStrong}66` })))
+        s.setData(candles.map((b) => ({ time: wall(b.time), value: b.volume, color: `${c.ruleStrong}55` })))
       } else {
         s.applyOptions({ color: c[study.color] ?? c.ink, lineStyle: study.style ?? LineStyle.Solid })
         s.setData(candles.map((b, i) => (study.values[i] == null ? { time: wall(b.time) } : { time: wall(b.time), value: study.values[i] })))
@@ -223,8 +222,9 @@ export default function Chart({
       api.priceLines.delete(id)
     }
     for (const l of lines) {
-      const color = { up: c.blue, down: c.red, ink: c.ink }[l.tone]
-      const options = { price: l.price, color, axisLabelColor: color, axisLabelTextColor: c.surface, lineWidth: l.tone === 'ink' ? 1 : 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.label }
+      const color = { up: c.up, down: c.down, ink: c.ink }[l.tone]
+      const label = { up: c.upFill, down: c.downFill, ink: c.ink }[l.tone]
+      const options = { price: l.price, color, axisLabelColor: label, axisLabelTextColor: l.tone === 'ink' ? c.ground : '#ffffff', lineWidth: 1, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: l.label }
       const existing = api.priceLines.get(l.id)
       if (existing) existing.applyOptions(options)
       else api.priceLines.set(l.id, api.series.createPriceLine(options))
@@ -414,13 +414,15 @@ export default function Chart({
     <div className="chart" data-cursor={cursor ?? undefined}>
       <div ref={mount} className="chart-canvas" role="img" aria-label={bar ? `${label}. Last price ${formatPrice(candles.at(-1).close)}` : label} />
       {bar && (
-        <div className="chart-readout num" aria-hidden="true">
-          <span className="wide-only">{formatET(bar.time, seconds < 86400 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-          <span className="wide-only">O {formatPrice(bar.open)}</span><span className="wide-only">H {formatPrice(bar.high)}</span><span className="wide-only">L {formatPrice(bar.low)}</span><span>C {formatPrice(bar.close)}</span>
-          {change != null && <span className={change >= 0 ? 'up' : 'down'}>{signed(change)}</span>}
+        <div className="chart-readout num" data-idle={hovered < 0 || undefined} aria-hidden="true">
           {studies.filter((s) => s.kind !== 'volume' && s.values[index] != null).map((s) => (
-            <span key={s.id} className="chart-key" style={{ '--key': `var(--${{ ink2: 'ink-2', ruleStrong: 'rule-strong' }[s.color] ?? s.color})` }}>{s.label} <b>{formatPrice(s.values[index], s.kind === 'rsi' ? 0 : 2)}</b></span>
+            <span key={s.id} className="chart-key" style={{ '--key': `var(--${{ ink2: 'ink-2' }[s.color] ?? s.color})` }}>{s.label} <b>{formatPrice(s.values[index], s.kind === 'rsi' ? 0 : 2)}</b></span>
           ))}
+          <span className="chart-bar">
+            <span>{formatET(bar.time, seconds < 86400 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            <span>O {formatPrice(bar.open)}</span><span>H {formatPrice(bar.high)}</span><span>L {formatPrice(bar.low)}</span><span>C {formatPrice(bar.close)}</span>
+            {change != null && <span className={change >= 0 ? 'up' : 'down'}>{signed(change)}</span>}
+          </span>
         </div>
       )}
       {dragLabel && <DragLabel line={lines.find((l) => l.id === dragLabel.id)} y={dragLabel.y} />}

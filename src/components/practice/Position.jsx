@@ -2,7 +2,7 @@ import { useState } from 'react'
 import useDesk, { samePrices } from '../../store/desk'
 import { expectedFill, ORDER_TYPES, profit, rFor } from '../../lib/trading/engine'
 import { roundToTick, shortSymbol, tickSize, unitName } from '../../lib/instruments'
-import { price, rMultiple, signedMoney } from '../../lib/format'
+import { price, rMultiple, signedMoney, tone } from '../../lib/format'
 import { catchFocus } from '../../lib/hooks'
 import { formatDateTime } from '../../lib/time'
 import { Check, NumberField } from '../ui/fields'
@@ -41,21 +41,19 @@ export default function Position({ order, desk, warning }) {
     const stopLimit = order.type === 'stop_limit'
     return (
       <section className="card" data-side={order.side} tabIndex={-1} data-focus data-testid="working-order" aria-label="Waiting order">
-        <div className="card-head"><b>{long ? 'Buy' : 'Sell'} {name}</b><span className="card-price num">{price(last)}</span></div>
-        <div className="card-body">
-          <p>
-            {ORDER_TYPES[order.type].label} order, waiting{stopLimit ? (order.triggered ? ' at your limit. The trigger has been hit.' : ' for the trigger.') : '.'}
-          </p>
+        <div>
+          <h2>{long ? 'Buy' : 'Sell'} {name}</h2>
+          <p className="quiet">{ORDER_TYPES[order.type].label} order, waiting{stopLimit ? (order.triggered ? ' at your limit. The trigger has been hit.' : ' for the trigger.') : '.'}</p>
+        </div>
+        <div className="card-rows">
           {stopLimit && !order.triggered && <OrderPrice label="Trigger price" field="trigger" order={order} desk={desk} />}
           <OrderPrice label={order.type === 'stop' ? 'Stop price' : 'Limit price'} field="entry" order={order} desk={desk} />
-          <div className="card-pair">
-            <OrderPrice label="Stop loss" field="sl" order={order} desk={desk} hint={dollars(order.sl)} />
-            <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
-          </div>
+          <OrderPrice label="Stop loss" field="sl" order={order} desk={desk} hint={dollars(order.sl)} />
+          <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
           <Trail order={order} desk={desk} />
-          {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
-          <button type="button" className="btn btn-wide" onClick={cancelOrder}>Cancel order</button>
         </div>
+        {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
+        <button type="button" className="btn btn-wide" onClick={cancelOrder}>Cancel order</button>
       </section>
     )
   }
@@ -65,23 +63,23 @@ export default function Position({ order, desk, warning }) {
   const atStake = (order.sl - order.entry) * d < 0
   const canProtect = atStake && last != null && (last - order.entry) * d > 0
   return (
-    <section className="card card-open" data-side={order.side} tabIndex={-1} data-focus data-testid="open-position" aria-label="Open position">
-      <div className="card-head"><b>{long ? 'Long' : 'Short'} {name}</b><span className="card-price num">{price(last)}</span></div>
-      <div className="card-body">
-        <div className="card-result">
-          <strong className="num" data-testid="open-pnl">{signedMoney(open)}</strong>
-          <span className="num">{rMultiple(last == null ? null : rFor(order, last))}</span>
-        </div>
-        {warning && <p className="error" role="alert">{warning}</p>}
-        <Bracket order={order} last={last} />
-        <p className="small quiet card-hint num">In at {price(order.entry)}, {formatDateTime(order.filledAt + (order.mode === 'replay' ? desk.seconds : 0))}</p>
-        <div className="card-pair">
-          <OrderPrice label="Stop loss" field="sl" order={order} desk={desk} hint={dollars(order.sl)} />
-          <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
-        </div>
+    <section className="card" data-side={order.side} tabIndex={-1} data-focus data-testid="open-position" aria-label="Open position">
+      <div>
+        <h2>{long ? 'Long' : 'Short'} {name}</h2>
+        <p className="quiet num" title={formatDateTime(order.filledAt + (order.mode === 'replay' ? desk.seconds : 0))}>In at {price(order.entry)}</p>
+      </div>
+      <p className="card-result">
+        <strong className={`num ${tone(open)}`} data-testid="open-pnl">{signedMoney(open)}</strong>
+        <span className="num quiet">{rMultiple(last == null ? null : rFor(order, last))}</span>
+      </p>
+      {warning && <p className="error" role="alert">{warning}</p>}
+      <div className="card-rows">
+        <OrderPrice label="Stop loss" field="sl" order={order} desk={desk} hint={dollars(order.sl)} />
+        <OrderPrice label="Target" field="tp" order={order} desk={desk} hint={dollars(order.tp)} />
         <Trail order={order} desk={desk} />
-        {canProtect && !desk.blocked && <button type="button" className="btn btn-wide" onClick={() => { amend({ sl: order.entry }, desk); catchFocus(() => document.querySelector('[data-testid=open-position]')) }}>Move stop to entry</button>}
-        {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
+      </div>
+      {desk.blocked && <p className="notice" role="alert">{desk.blocked}</p>}
+      <div className="card-actions">
         {last == null
           ? <button type="button" className="btn btn-wide" onClick={() => setDropping(true)}>Drop this trade</button>
           : (
@@ -89,6 +87,7 @@ export default function Position({ order, desk, warning }) {
               Close {order.contracts} {unitName(order.symbol, order.contracts)} at {price(last)}
             </button>
           )}
+        {canProtect && !desk.blocked && <button type="button" className="btn btn-wide btn-plain" onClick={() => { amend({ sl: order.entry }, desk); catchFocus(() => document.querySelector('[data-testid=open-position]')) }}>Move stop to entry</button>}
       </div>
       {dropping && (
         <Confirm title="Drop this trade?" action="Drop trade" onConfirm={abandon} onClose={() => setDropping(false)}>
@@ -116,22 +115,5 @@ function Trail({ order, desk }) {
         />
       )}
     </>
-  )
-}
-
-/** Where price sits between the stop and the target. */
-function Bracket({ order, last }) {
-  const { sl, tp, entry } = order
-  const place = (p) => `${Math.max(0, Math.min(100, ((p - sl) / (tp - sl)) * 100))}%`
-  if (last == null) return null
-  return (
-    <div className="bracket" aria-hidden="true">
-      <div className="bracket-track">
-        <span className="bracket-fill" data-winning={(last - entry) * (order.side === 'LONG' ? 1 : -1) >= 0} style={{ left: `min(${place(entry)}, ${place(last)})`, right: `calc(100% - max(${place(entry)}, ${place(last)}))` }} />
-        <span className="bracket-entry" style={{ left: place(entry) }} />
-        <span className="bracket-now" style={{ left: place(last) }} />
-      </div>
-      <div className="bracket-ends small"><span>Stop</span><span>Target</span></div>
-    </div>
   )
 }

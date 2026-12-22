@@ -109,10 +109,22 @@ class Desk {
     await field.press('Tab')
   }
 
+  async accounts() {
+    await this.page.getByRole('button', { name: 'Switch account' }).click()
+    await this.page.getByRole('button', { name: 'Manage accounts' }).click()
+    return this.page.getByRole('dialog')
+  }
+
+  /** Change the kind of order on the ticket. */
+  async type(name) {
+    await this.ticket.getByRole('button', { name: /^Order type/ }).click()
+    await this.ticket.getByRole('radio', { name, exact: true }).click()
+  }
+
   /** Fill in the ticket and send it. */
   async order({ side = 'Buy', type = 'Market', contracts, entry, trigger, stop, target, trail }) {
     await this.page.locator('.ticket-start').getByRole('button', { name: side }).click()
-    if (type !== 'Market') await this.ticket.getByRole('radio', { name: type, exact: true }).click()
+    if (type !== 'Market') await this.type(type)
     if (trigger != null) await this.fill(this.ticket, 'Trigger price', trigger)
     if (entry != null) await this.fill(this.ticket, type === 'Stop' ? 'Stop price' : 'Limit price', entry)
     if (contracts != null) await this.fill(this.ticket, 'Contracts', contracts)

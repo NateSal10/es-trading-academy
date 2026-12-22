@@ -67,10 +67,13 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 
 ## Interface
 
-Based on a pit trader's cards: blue means buy, long or profit; red means sell, short or loss; yellow marks what is selected and nothing else. Diagonal hatching is room left before a limit. Primary buttons are ink. The order ticket is the one loud element, so keep everything around it flat.
+Plain on purpose: ink on a white or dark grey ground, and each page leads with one figure (`.figure`): the balance, the open trade's profit, or the backtest's result. The reasons people come here (what have I got, what can I still lose, buy or sell) are always in view. Everything else sits one click away.
 
-- Tokens are at the top of `src/styles/base.css` with light and dark values. Don't write colours in components.
-- One typeface, Archivo, using its width axis. Use the `num` class wherever figures line up.
+- Green and red mean profit and loss, or buying and selling, and nothing else. Amber, azure and violet are only for lines drawn on a chart.
+- Grey fill marks what can be typed in, pressed or is picked. No outlines round controls, no boxes round content, no stripes or swatches. Space and alignment do that work.
+- To add something, look first for a place that is already closed: `Views` (tabs within a page), `Disclosure` (a row that opens) and `Popover`. A new thing always in view should replace one that is there.
+- Tokens are at the top of `src/styles/base.css` with light and dark values. Don't write colours in components. `up` and `down` are for shapes, `up-ink` and `down-ink` for text, `up-fill` and `down-fill` go under white text.
+- One typeface, Hanken Grotesk. Use the `num` class wherever figures line up.
 - Sentence case, plain words, no all-caps labels, and messages that say what to do next.
 - Must work at 360px wide, at twice the text size, by keyboard, and with reduced motion.
 - When a button removes itself, send focus somewhere sensible with `catchFocus`.

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import '../../styles/practice.css'
-import '../../styles/dashboard.css'
 import '../../styles/backtest.css'
 import useStore from '../../store'
 import { useFeed, useRetry } from '../../lib/feed/feed'
@@ -13,12 +12,14 @@ import { catchFocus, NARROW, reveal } from '../../lib/hooks'
 import { formatDay } from '../../lib/time'
 import Chart from '../chart/Chart'
 import LinePlot from '../ui/LinePlot'
-import { Segmented, Select } from '../ui/fields'
+import { Segmented, Select, Views } from '../ui/fields'
 import RuleBuilder from './RuleBuilder'
 import Trades from './Trades'
 
 const SYMBOLS = Object.entries(FUTURES).map(([value, f]) => ({ value, label: f.root }))
 const FRAMES = ['1m', '5m', '15m', '30m', '1h'].map((t) => ({ value: t, label: t }))
+
+const PARTS = [{ id: 'balance', label: 'Balance' }, { id: 'trades', label: 'Trades' }, { id: 'more', label: 'More figures' }]
 
 // Kept while the same person looks at another tab.
 let lastRun = null
@@ -53,12 +54,8 @@ export default function BacktestPage() {
   return (
     <main className="page backtest">
       <form className="rules-panel" aria-label="Rules" onSubmit={(e) => { e.preventDefault(); if (problems.ok && loaded) run() }}>
-        <div>
-          <h1>Backtest</h1>
-          <p className="quiet">See how a set of entry rules would have done on recent prices.</p>
-        </div>
+        <h1>Backtest</h1>
         <section className="rule-section">
-          <h2>Market</h2>
           <Segmented label="Symbol" value={rules.symbol} onChange={(symbol) => change({ ...rules, symbol, ...(isBig(symbol) !== isBig(rules.symbol) && scaled(rules, symbol)) })} options={SYMBOLS} />
           <Segmented label="Candle size" value={rules.timeframe} onChange={(timeframe) => change({ ...rules, timeframe })} options={FRAMES} />
         </section>
@@ -94,14 +91,13 @@ const spanOf = (candles) => (candles.length ? `${formatDay(candles[0].time)} to 
 
 function Before({ feed, rules, seconds }) {
   return (
-    <section className="block">
-      <div className="block-head">
+    <section className="chart-block">
+      <p className="before">Set the rules for getting in and out, then see how they would have done on these prices.</p>
+      <div className="chart-head">
         <h2>{shortSymbol(rules.symbol)}, {rules.timeframe} candles</h2>
-        {feed.source === 'sim' && <span className="tag">Simulated prices</span>}
-        <span className="quiet small num">{spanOf(feed.candles)}</span>
+        <span className="quiet small num">{feed.source === 'sim' && 'Simulated prices, '}{spanOf(feed.candles)}</span>
       </div>
       <div className="backtest-chart"><Chart candles={feed.candles} seconds={seconds} viewKey={rules.symbol + rules.timeframe} overlay={!feed.candles.length && <div className="chart-state"><p>{feed.status === 'error' ? 'No prices' : 'Loading prices…'}</p></div>} /></div>
-      <p className="quiet">Set your rules, then run the backtest. Entries, exits and results appear here.</p>
     </section>
   )
 }
@@ -111,6 +107,7 @@ function Results({ result }) {
   const { seconds } = TIMEFRAMES[rules.timeframe]
   const [view, setView] = useState(rules.timeframe)
   const [selected, setSelected] = useState(null)
+  const [part, setPart] = useState('balance')
   const chart = useRef(null)
   const viewSeconds = TIMEFRAMES[view].seconds
   const shown = useMemo(() => (viewSeconds === seconds ? candles : aggregate(candles, viewSeconds)), [candles, viewSeconds, seconds])
@@ -123,7 +120,7 @@ function Results({ result }) {
     return (picked ? [picked] : trades).flatMap((t) => {
       const long = t.side === 'LONG'
       return [
-        { time: place(t.openedAt), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? 'blue' : 'red', text: picked ? `${long ? 'Buy' : 'Sell'} ${price(t.entry)}` : '' },
+        { time: place(t.openedAt), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? 'up' : 'down', text: picked ? `${long ? 'Buy' : 'Sell'} ${price(t.entry)}` : '' },
         { time: place(t.closedAt), position: long ? 'aboveBar' : 'belowBar', shape: 'square', color: 'ink2', size: 0.6, text: picked ? `Out ${price(t.exit)}` : '' },
       ]
     }).filter((m) => { const key = `${m.time}${m.position}${m.shape}`; return !seen.has(key) && seen.add(key) }).sort((a, b) => a.time - b.time)
@@ -141,7 +138,8 @@ function Results({ result }) {
 
   const select = (number) => {
     setSelected(number)
-    reveal(chart.current)
+    setPart('trades')
+    requestAnimationFrame(() => reveal(chart.current))
   }
   // Escape goes back to showing every trade.
   useEffect(() => {
@@ -151,11 +149,37 @@ function Results({ result }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [selected])
 
+  const leads = [
+    ['Win rate', percent(m.winRate)],
+    ['Profit factor', m.profitFactor === Infinity ? 'No losses' : m.profitFactor?.toFixed(2) ?? '–'],
+    ['Average trade', signedMoney(m.expectancy)],
+    ['Largest drawdown', money(m.maxDrawdown)],
+  ]
+  const rest = [
+    ['Average win', signedMoney(m.averageWin)],
+    ['Average loss', signedMoney(m.averageLoss)],
+    ['Average result', rMultiple(m.averageR)],
+    ['Time in a trade', duration((m.averageBars * seconds) / 60)],
+    ['Longest losing run', plural(m.lossStreak, 'trade')],
+    ['Drawdown, as a share of the peak', percent(m.maxDrawdownPct, 1)],
+    ['Sharpe ratio', signed(m.sharpe)],
+  ]
+  const priceChart = (
+    <section className="chart-block" ref={chart}>
+      <div className="chart-head">
+        <h2>{shortSymbol(rules.symbol)}{selected ? `, trade ${selected}` : ''}</h2>
+        {selected && <button type="button" className="btn btn-small" onClick={() => { setSelected(null); catchFocus(() => document.querySelector('.view-as select')) }}>Show all trades</button>}
+        <div className="view-as"><Select label="Show candles as" hideLabel value={view} onChange={setView} options={bigger.map((t) => ({ value: t, label: `${t} candles` }))} /></div>
+      </div>
+      <div className="backtest-chart"><Chart candles={shown} seconds={viewSeconds} viewKey={view} markers={markers} focus={focus} zones={zones} /></div>
+    </section>
+  )
+
   return (
     <>
       <section className="verdict" aria-label="Result">
-        <p className={`big num ${tone(m.net)}`} data-testid="backtest-net">{signedMoney(m.net)}</p>
-        <p>
+        <p className={`figure ${tone(m.net)}`} data-testid="backtest-net">{signedMoney(m.net)}</p>
+        <p className="quiet">
           {m.trades
             ? <>{plural(m.trades, 'trade')} in {plural(m.days, 'trading day')}, {spanOf(candles)}.{m.trades < 30 && ' That’s too few to tell skill from luck.'}</>
             : <>These rules never triggered in {plural(m.days, 'trading day')}, {spanOf(candles)}. {rules.conditions.some((c) => c.period >= candles.length) ? `There are only ${candles.length} candles here, fewer than your average needs. Use a shorter period or smaller candles.` : 'Try loosening one.'}</>}
@@ -164,52 +188,23 @@ function Results({ result }) {
         </p>
       </section>
 
-      {m.trades > 0 && (
-        <div className="metrics num">
-          {[
-            ['Does it pay?', [
-              ['Win rate', percent(m.winRate)],
-              ['Profit factor', m.profitFactor === Infinity ? 'No losses' : m.profitFactor?.toFixed(2) ?? '–'],
-              ['Average trade', signedMoney(m.expectancy)],
-              ['Average R', rMultiple(m.averageR)],
-            ]],
-            ['What a trade looks like', [
-              ['Average win', signedMoney(m.averageWin)],
-              ['Average loss', signedMoney(m.averageLoss)],
-              ['Time in a trade', duration((m.averageBars * seconds) / 60)],
-            ]],
-            ['Could you sit through it?', [
-              ['Largest drawdown', `${money(m.maxDrawdown)} (${percent(m.maxDrawdownPct, 1)})`],
-              ['Longest losing run', plural(m.lossStreak, 'trade')],
-              ['Sharpe ratio', signed(m.sharpe)],
-            ]],
-          ].map(([title, rows]) => (
-            <section key={title}>
-              <h2>{title}</h2>
-              <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-            </section>
-          ))}
-        </div>
+      {m.trades === 0 ? priceChart : (
+        <>
+          <dl className="leads num">{leads.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          <section>
+            <Views label="Results" value={part} views={PARTS} onChange={setPart}>
+              {part === 'balance' && <LinePlot points={points} start={rules.startingBalance} step height={300} label={`Balance over the test, ending at ${money(points.at(-1).value)}`} onPick={(p) => p.number && select(p.number)} />}
+              {part === 'trades' && <>{priceChart}<Trades result={result} seconds={seconds} selected={selected} onSelect={(t) => select(t.number)} /></>}
+              {part === 'more' && (
+                <>
+                  <dl className="rows num">{rest.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+                  <p className="small quiet">Entries happen at the open after a signal. If one candle touches both the stop and the target, the stop counts. Slippage isn’t included. R is profit after fees, divided by what the stop put at risk.</p>
+                </>
+              )}
+            </Views>
+          </section>
+        </>
       )}
-
-      <section className="block" ref={chart}>
-        <div className="block-head">
-          <h2>{shortSymbol(rules.symbol)}{selected ? `, trade ${selected}` : ''}</h2>
-          {selected && <button type="button" className="btn btn-small" onClick={() => { setSelected(null); catchFocus(() => document.querySelector('.view-as select')) }}>Show all trades</button>}
-          <div className="view-as"><Select label="Show candles as" hideLabel value={view} onChange={setView} options={bigger.map((t) => ({ value: t, label: `${t} candles` }))} /></div>
-        </div>
-        <div className="backtest-chart"><Chart candles={shown} seconds={viewSeconds} viewKey={view} markers={markers} focus={focus} zones={zones} /></div>
-      </section>
-
-      {m.trades > 0 && (
-        <section className="block">
-          <div className="block-head"><h2>Balance</h2></div>
-          <LinePlot points={points} start={rules.startingBalance} step label={`Balance over the test, ending at ${money(points.at(-1).value)}`} onPick={(p) => p.number && select(p.number)} />
-        </section>
-      )}
-      {m.trades > 0 && <Trades result={result} seconds={seconds} selected={selected} onSelect={(t) => select(t.number)} />}
-      <p className="small quiet">Entries happen at the open after a signal. If one candle touches both the stop and the target, the stop counts. Slippage isn’t included. R is profit after fees, divided by what the stop put at risk.</p>
     </>
   )
 }
-

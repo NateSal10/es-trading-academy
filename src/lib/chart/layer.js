@@ -50,7 +50,7 @@ export class Layer {
   paneViews() { return this.views }
 }
 
-const FONT = "500 11px 'Archivo Variable', sans-serif"
+const FONT = "500 11px 'Hanken Grotesk Variable', sans-serif"
 
 /** Shaded areas and levels behind the candles: { bands, boxes, levels, colors }. */
 export const paintZones = (...args) => zones(false, ...args)
@@ -68,7 +68,7 @@ function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [
     if (top < 26 || taken.some((t) => left < t.right + 4 && right + 4 > t.left && top < t.top + 13 && top + 13 > t.top)) return
     taken.push({ left, right, top })
     ctx.globalAlpha = 0.85
-    ctx.fillStyle = colors.surface
+    ctx.fillStyle = colors.ground
     ctx.fillRect(left - 3, top - 2, right - left + 6, 14)
     ctx.globalAlpha = 1
     ctx.fillStyle = colors.ink2
@@ -80,7 +80,7 @@ function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [
     const right = Math.min(width, x(b.end))
     if (right <= left) continue
     if (naming) { /* only the name, below */ } else if (b.strip) {
-      ctx.fillStyle = colors.yellow
+      ctx.fillStyle = colors.amber
       ctx.globalAlpha = 0.5
       ctx.fillRect(left, height - 5, right - left, 5)
     } else {
@@ -102,7 +102,7 @@ function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [
     const left = Math.max(-2, x(b.start))
     const right = b.end == null ? width + 2 : Math.min(width + 2, x(b.end))
     if (right <= left) continue
-    const color = b.side ? (b.side === 'up' ? colors.blue : colors.red) : colors.yellow
+    const color = b.side ? (b.side === 'up' ? colors.up : colors.down) : colors.amber
     const h = Math.max(1, bottom - top)
     if (!naming) {
       ctx.fillStyle = color
@@ -125,7 +125,7 @@ function zones(naming, ctx, { width, height }, { x, y }, { bands = [], boxes = [
     const right = l.end == null ? width : Math.min(width, x(l.end))
     if (right <= left) continue
     if (!naming) {
-      ctx.strokeStyle = l.side ? (l.side === 'up' ? colors.blue : colors.red) : colors.ink2
+      ctx.strokeStyle = l.side ? (l.side === 'up' ? colors.up : colors.down) : colors.ink2
       ctx.lineWidth = 1
       ctx.setLineDash([2, 3])
       ctx.beginPath()
@@ -152,9 +152,9 @@ export function paintEdges(ctx, { width, height }, { y }, { lines, colors }) {
     const text = `${l.label} at ${price(l.price)}, ${way === 'up' ? 'above' : 'below'}`
     const w = ctx.measureText(text).width + 12
     const top = way === 'up' ? 4 + 21 * stacked.up++ : height - 22 - 21 * stacked.down++
-    ctx.fillStyle = { up: colors.blue, down: colors.red, ink: colors.ink }[l.tone]
+    ctx.fillStyle = { up: colors.upFill, down: colors.downFill, ink: colors.ink }[l.tone]
     ctx.fillRect(width - w, top, w, 18)
-    ctx.fillStyle = colors.surface
+    ctx.fillStyle = l.tone === 'ink' ? colors.ground : '#ffffff'
     ctx.fillText(text, width - w + 6, top + 9.5)
   }
 }
@@ -197,7 +197,7 @@ export function paintDrawings(ctx, { width }, { x, y }, { drawings, preview, sel
     }
     if (active) {
       for (const [hx, hy] of handles) {
-        ctx.fillStyle = colors.yellow
+        ctx.fillStyle = colors.ground
         ctx.strokeStyle = colors.ink
         ctx.lineWidth = 1.5
         ctx.beginPath()

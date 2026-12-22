@@ -3,7 +3,7 @@ import { CONDITIONS, makeCondition, ownExits, tidyPoints } from '../../lib/backt
 import { money } from '../../lib/format'
 import { catchFocus } from '../../lib/hooks'
 import { pointValue } from '../../lib/instruments'
-import { NumberField, Segmented, Select } from '../ui/fields'
+import { Disclosure, NumberField, Segmented, Select } from '../ui/fields'
 
 const TYPES = Object.entries(CONDITIONS).map(([value, c]) => ({ value, label: c.label }))
 const pick = (...pairs) => pairs.map(([value, label]) => ({ value, label }))
@@ -84,14 +84,18 @@ export default function RuleBuilder({ rules, problems, onChange }) {
       <section className="rule-section">
         <h2>Trade</h2>
         <Segmented label="Direction" value={direction} onChange={(d) => set({ direction: d })} options={pick(['LONG', 'Long'], ['SHORT', 'Short'], ['BOTH', 'Both'])} />
-        {direction === 'BOTH' && <p className="hint">The rules above describe a long. Shorts use the mirror image, so “above” becomes “below”.</p>}
+        {direction === 'BOTH' && <p className="hint">These rules are for longs. Shorts use the opposite, so “above” becomes “below”.</p>}
         <div className="rule-pair">
           <NumberField label="Stop loss" value={rules.stop} onChange={(stop) => set({ stop })} onCommit={(n) => set({ stop: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={own ? 'Set by the rule' : worth(rules.stop)} disabled={own} />
           <NumberField label="Target" value={rules.target} onChange={(target) => set({ target })} onCommit={(n) => set({ target: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={own ? 'Set by the rule' : worth(rules.target)} disabled={own} />
-          <NumberField label="Contracts" value={rules.contracts} onChange={(contracts) => set({ contracts })} min={1} max={100} digits={0} />
-          <NumberField label="Round-trip fee" value={rules.commission} onChange={(commission) => set({ commission })} step={0.5} min={0} unit="$" />
         </div>
-        <NumberField label="Starting balance" value={rules.startingBalance} onChange={(startingBalance) => set({ startingBalance })} step={5000} min={100} unit="$" />
+        <Disclosure label="Size, fees and balance">
+          <div className="rule-pair">
+            <NumberField label="Contracts" value={rules.contracts} onChange={(contracts) => set({ contracts })} min={1} max={100} digits={0} />
+            <NumberField label="Round-trip fee" value={rules.commission} onChange={(commission) => set({ commission })} step={0.5} min={0} unit="$" />
+          </div>
+          <NumberField label="Starting balance" value={rules.startingBalance} onChange={(startingBalance) => set({ startingBalance })} step={5000} min={100} unit="$" />
+        </Disclosure>
       </section>
     </>
   )

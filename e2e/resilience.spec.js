@@ -164,8 +164,8 @@ test('signing out offline says what would be lost, and keeps it for next time', 
 test('data from the old version is carried over', async ({ desk, page, db }) => {
   db.tables.paper_accounts = { user_id: USER.id, balance: 50700, trades: [{ id: 1, pnl: 700, accountType: 'prop', symbol: 'ES=F', side: 'LONG', contracts: 1, entry: 5000, exit: 5014, date: '2026-01-05T15:00:00Z' }] }
   await desk.open('dashboard')
-  await expect(page.locator('.rail-now')).toHaveText('$50,700')
-  await expect(page.locator('.trades tbody tr')).toHaveCount(1)
+  await expect(page.getByTestId('balance')).toHaveText('$50,700')
+  await expect(page.locator('.trade-row')).toHaveCount(1)
 })
 
 test('a broken account can be reset from where you notice it', async ({ desk, page, db }) => {
@@ -208,6 +208,7 @@ for (const [width, height] of [[390, 664], [320, 640]]) {
       await page.getByRole('radio', { name: '1m' }).click()
       await page.getByRole('button', { name: 'Remove rule 2' }).click()
       await page.getByRole('button', { name: 'Run backtest' }).click()
+      await page.getByRole('tab', { name: 'Trades' }).click()
       await expect(page.locator('.backtest-trades tbody tr').first()).toBeVisible()
       const chart = await page.locator('.backtest-chart .chart canvas').first().boundingBox()
       expect(chart.width).toBeGreaterThan(width * 0.65)

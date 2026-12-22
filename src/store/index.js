@@ -12,7 +12,7 @@ import { fetchRemote, pushRemote } from './sync'
 import { adopt, clearSent, hasPending, LISTS, mergeRemote, note, noPending, SETTINGS, settle, without } from './merge'
 import { cleanAccounts, cleanDrawings, cleanTrades, migratePersisted } from './migrate'
 
-const DEFAULT_INDICATORS = { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true }
+const DEFAULT_INDICATORS = { vwap: false, ema9: false, ema21: false, ema50: false, rsi: false, volume: true }
 const DEFAULT_LAYERS = { fvg: false, ob: false, liq: false }
 const DEFAULT_SESSIONS = { asia: false, london: false, ny: false, asiaHL: false, londonHL: false, nyHL: false, killZones: false }
 

@@ -77,9 +77,12 @@ export default function AuthPage({ recovering, onRecovered }) {
   return (
     <div className="auth">
       <main className="auth-form">
-        <div className="brand"><Mark size={26} /><span>TradeForge</span></div>
+        <div className="brand"><Mark size={24} /><span>TradeForge</span></div>
         <div className="auth-inner">
-          <h1>{message ? 'Check your email' : text.title}</h1>
+          <div>
+            <h1>{message ? 'Check your email' : text.title}</h1>
+            {!message && mode !== 'recover' && mode !== 'forgot' && <p className="quiet">Practise trading index futures on real charts, without real money.</p>}
+          </div>
           <div role="status">{message && <p className="auth-done">{message}</p>}</div>
           {!message && (
             <>
@@ -119,30 +122,6 @@ export default function AuthPage({ recovering, onRecovered }) {
           </div>
         </div>
       </main>
-      <aside className="auth-side">
-        <div className="auth-cards" aria-hidden="true">
-          <PitCard side="LONG" rows={[['2', 'MAR ES', '6,790.25', '9:34'], ['1', 'MAR ES', '6,784.50', '9:52'], ['3', 'MAR NQ', '24,960.00', '10:15']]} />
-          <PitCard side="SHORT" rows={[['2', 'MAR ES', '6,804.75', '9:47'], ['1', 'MAR ES', '6,797.00', '10:08'], ['3', 'MAR NQ', '25,042.50', '11:02']]} />
-        </div>
-        <p>Practise index futures on live or replayed charts, keep to your account’s loss limits, and test your rules on past prices. No real money moves.</p>
-      </aside>
-    </div>
-  )
-}
-
-/** A floor trader's card: buys are written on the blue side, sells on the red. */
-function PitCard({ side, rows }) {
-  return (
-    <div className="pit-card" data-side={side}>
-      <div className="pit-head"><b>{side === 'LONG' ? 'Bought' : 'Sold'}</b></div>
-      <table>
-        <thead><tr><th>Cars</th><th>Month</th><th>Price</th><th>Time</th></tr></thead>
-        <tbody>
-          {rows.map((r) => <tr key={r[3]}>{r.map((cell, i) => <td key={i} className="num">{cell}</td>)}</tr>)}
-          <tr><td>&nbsp;</td><td /><td /><td /></tr>
-          <tr><td>&nbsp;</td><td /><td /><td /></tr>
-        </tbody>
-      </table>
     </div>
   )
 }

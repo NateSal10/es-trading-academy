@@ -4,7 +4,7 @@ import useStore from '../../store'
 import { canTrade } from '../../lib/feed/live'
 import { catchFocus, manageAccounts, PHONE, reveal, useNow } from '../../lib/hooks'
 import { limitsWithOpen } from '../../lib/trading/account'
-import { money, rMultiple, signedMoney, tone } from '../../lib/format'
+import { money, signedMoney, tone } from '../../lib/format'
 import { isFuture, shortSymbol } from '../../lib/instruments'
 import { marketStatus } from '../../lib/market'
 import { formatDateTime } from '../../lib/time'
@@ -31,7 +31,7 @@ export default function SidePanel({ desk, summary, onReplay }) {
     if (previous.current === step) return
     previous.current = step
     // On a phone the next card can start above what is on screen.
-    if (step !== 'start' && window.matchMedia(PHONE).matches) requestAnimationFrame(() => reveal(panel.current?.querySelector('.card, .result')))
+    if (step !== 'start' && window.matchMedia(PHONE).matches) requestAnimationFrame(() => reveal(panel.current?.querySelector('.card')))
     catchFocus(() => panel.current?.querySelector('.card-flip [aria-checked=true], [data-focus]'))
   }, [step])
 
@@ -48,8 +48,7 @@ export default function SidePanel({ desk, summary, onReplay }) {
         : order
           ? <Position order={order} desk={desk} warning={warning} />
           : <Entry desk={desk} summary={summary} result={saved} onReplay={onReplay} />}
-      {limits && <Limits summary={summary} limits={limits} open={onAccount} />}
-      <Today summary={summary} />
+      <Today summary={summary} limits={limits} open={onAccount} />
     </aside>
   )
 }
@@ -102,46 +101,30 @@ function Closed({ desk, now, onReplay }) {
   )
 }
 
-function Limits({ summary, limits, open }) {
-  const { account } = summary
-  const { rules } = account
-  const { todayPnl } = limits
-  const row = (label, left, total) => (
-    <div>
-      <div className="limit-line"><dt>{label}</dt><dd className="num">{money(left)} left</dd></div>
-      <div className="meter" data-tone={left < total * 0.3 ? 'down' : undefined}><span style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></div>
-    </div>
-  )
-  return (
-    <section className="panel-section">
-      <h2>{account.name}</h2>
-      <dl className="limits">
-        <div className="limit-line"><dt>{open == null ? 'Today' : 'Today, open trade included'}</dt><dd className={`num ${tone(todayPnl)}`}>{signedMoney(todayPnl)}</dd></div>
-        {row('Daily loss', limits.dailyLeft, rules.dailyLoss)}
-        {row('Drawdown', limits.drawdownLeft, rules.maxDrawdown)}
-      </dl>
-    </section>
-  )
-}
-
-function Today({ summary }) {
+/** Only the nearer limit is shown, since that is the one that would stop you. */
+function Today({ summary, limits, open }) {
   const trades = [...summary.todayTrades].reverse()
+  const total = limits ? limits.todayPnl : summary.todayPnl + (open ?? 0)
+  const most = summary.account.rules?.dailyLoss
   return (
-    <section className="panel-section">
-      <h2>Today’s trades</h2>
-      {trades.length
-        ? (
-          <ul className="today">
-            {trades.slice(0, 12).map((t) => (
-              <li key={t.id}>
-                <span className="side num" data-side={t.side}>{t.side === 'LONG' ? 'Long' : 'Short'} {t.contracts} {shortSymbol(t.symbol)}</span>
-                <span className="num quiet">{rMultiple(t.r)}</span>
-                <b className={`num ${tone(t.pnl)}`}>{signedMoney(t.pnl)}</b>
-              </li>
-            ))}
-          </ul>
-        )
-        : <p className="quiet small">Nothing yet. Trades you finish today are listed here.</p>}
+    <section className="today">
+      <h2 className="today-line">Today{open != null && <span className="sr-only">, open trade included</span>}<span className={`num ${tone(total)}`}>{signedMoney(total)}</span></h2>
+      {limits && (
+        <div>
+          <p className="today-line"><span className="quiet">Left to lose</span><span className="num">{money(limits.dailyLeft)}</span></p>
+          <div className="meter" data-tone={limits.dailyLeft < most * 0.3 ? 'down' : undefined}><span style={{ width: `${Math.max(0, Math.min(1, limits.dailyLeft / most)) * 100}%` }} /></div>
+        </div>
+      )}
+      {trades.length > 0 && (
+        <ul>
+          {trades.slice(0, 12).map((t) => (
+            <li key={t.id} className="today-line num">
+              <span className="quiet">{t.side === 'LONG' ? 'Long' : 'Short'} {t.contracts} {shortSymbol(t.symbol)}</span>
+              <span className={tone(t.pnl)}>{signedMoney(t.pnl)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

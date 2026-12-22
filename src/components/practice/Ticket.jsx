@@ -1,15 +1,35 @@
 import { useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import useDesk, { draftOrder } from '../../store/desk'
 import { maxSize } from '../../lib/trading/account'
 import { checkOrder, expectedFill, ORDER_TYPES } from '../../lib/trading/engine'
 import { isFuture, pointValue, roundToTick, shortSymbol, tickSize } from '../../lib/instruments'
-import { money, price } from '../../lib/format'
+import { money, price, signedMoney } from '../../lib/format'
 import { PHONE, reveal, useShortcutsOn } from '../../lib/hooks'
+import Popover from '../ui/Popover'
 import { Check, NumberField, Segmented } from '../ui/fields'
 
-const TYPES = Object.entries(ORDER_TYPES).map(([value, t]) => ({ value, label: t.label, title: t.hint }))
+/** Most orders are at the market, so the other kinds stay behind the name of this one. */
+function OrderType({ value, onChange }) {
+  return (
+    <div className="field">
+      <span className="label">Order</span>
+      <Popover label={`Order type: ${ORDER_TYPES[value].label.toLowerCase()}`} align="end" className="btn order-type" panelClass="order-types" button={<>{ORDER_TYPES[value].label}<ChevronDown size={15} /></>}>
+        {(close) => (
+          <div role="radiogroup" aria-label="Order type">
+            {Object.entries(ORDER_TYPES).map(([id, t]) => (
+              <button key={id} type="button" role="radio" className="menu-item" aria-label={t.label} aria-checked={id === value} onClick={() => { onChange(id); close() }}>
+                <span><b>{t.label}</b><small className="quiet">{t.hint}</small></span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Popover>
+    </div>
+  )
+}
 
-/** The order ticket, printed like a pit trading card: blue stock for buys, red for sells. */
+/** Two buttons until a side is picked. Then size, stop and target, and one button that sends it. */
 export default function Ticket({ desk, summary }) {
   const { symbol, last, blocked } = desk
   const ticket = useDesk((s) => s.ticket)
@@ -31,9 +51,9 @@ export default function Ticket({ desk, summary }) {
   if (!ticket.side) {
     return (
       <section className="ticket-start" aria-label="New order">
-        <button type="button" className="buy" data-focus data-shortcut="b" title={shortcuts ? 'Buy (B)' : undefined} disabled={!ready} onClick={() => start('LONG')}><b>Buy</b><span className="num">{price(last)}</span></button>
-        <button type="button" className="sell" data-shortcut="s" title={shortcuts ? 'Sell (S)' : undefined} disabled={!ready} onClick={() => start('SHORT')}><b>Sell</b><span className="num">{price(last)}</span></button>
-        <p className="small quiet">Buy if you expect {shortSymbol(symbol)} to rise, sell if you expect it to fall. Nothing is sent until you confirm.</p>
+        <button type="button" className="btn buy" data-focus data-shortcut="b" title={shortcuts ? 'Buy (B)' : undefined} disabled={!ready} onClick={() => start('LONG')}>Buy</button>
+        <button type="button" className="btn sell" data-shortcut="s" title={shortcuts ? 'Sell (S)' : undefined} disabled={!ready} onClick={() => start('SHORT')}>Sell</button>
+        {summary.trades.length < 5 && <p className="small quiet">Buy if you expect {shortSymbol(symbol)} to rise, sell if you expect it to fall. Nothing is sent until you confirm.</p>}
       </section>
     )
   }
@@ -72,33 +92,29 @@ export default function Ticket({ desk, summary }) {
       className="card" data-side={ticket.side} aria-label="Order ticket"
       onSubmit={(e) => { e.preventDefault(); if (!problem && !blocked) setRejected(submit(desk)) }}
     >
-      <div className="card-head">
-        <Segmented
-          className="card-flip" label="Side" value={ticket.side} onChange={flip}
-          options={[{ value: 'LONG', label: 'Buy', shortcut: 'b' }, { value: 'SHORT', label: 'Sell', shortcut: 's' }]}
-        />
-        <span className="card-price num">{price(last)}</span>
-      </div>
-      <div className="card-body">
-        <Segmented label="Order type" value={type} options={TYPES} onChange={(t) => { setRejected(null); setType(t, last) }} />
-        <p className="small quiet card-hint">{atOnce ? `The market is already at this price or better, so this fills right away at about ${price(last)}.` : ORDER_TYPES[type].hint}</p>
+      <Segmented
+        className="segmented card-flip" label="Side" value={ticket.side} onChange={flip}
+        options={[{ value: 'LONG', label: 'Buy', shortcut: 'b' }, { value: 'SHORT', label: 'Sell', shortcut: 's' }]}
+      />
+      <div className="card-rows">
+        <OrderType value={type} onChange={(t) => { setRejected(null); setType(t, last) }} />
         {type === 'stop_limit' && <NumberField label="Trigger price" asPrice value={ticket.trigger} onChange={set('trigger')} onCommit={snap('trigger')} step={tick} min={tick} error={says('trigger')} />}
         {type !== 'market' && <NumberField label={type === 'stop' ? 'Stop price' : 'Limit price'} asPrice value={ticket.entry} onChange={set('entry')} onCommit={snap('entry')} step={tick} min={tick} error={says('entry')} />}
         <NumberField label={futures ? 'Contracts' : 'Shares'} value={contracts} onChange={set('contracts')} min={1} max={limit} digits={0} error={says('contracts')} />
-        <div className="card-pair">
-          <NumberField label="Stop loss" value={ticket.stop} onChange={set('stop')} onCommit={snap('stop', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('stop')} hint={risk != null ? `${price(draft.sl)}, ${money(risk, { cents: false })}` : ' '} />
-          <NumberField label="Target" value={ticket.target} onChange={set('target')} onCommit={snap('target', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('target')} hint={reward != null ? `${price(draft.tp)}, ${money(reward, { cents: false })}` : ' '} />
-        </div>
+        <NumberField label="Stop loss" value={ticket.stop} onChange={set('stop')} onCommit={snap('stop', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('stop')} hint={risk != null ? `${price(draft.sl)}, ${signedMoney(-risk, { cents: false })}` : undefined} />
+        <NumberField label="Target" value={ticket.target} onChange={set('target')} onCommit={snap('target', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('target')} hint={reward != null ? `${price(draft.tp)}, ${signedMoney(reward, { cents: false })}` : undefined} />
         <Check label="Trail the stop behind price" checked={ticket.trailOn} onChange={(on) => { setRejected(null); setTicket({ trailOn: on }) }} />
         {ticket.trailOn && <NumberField label="Trail distance" value={ticket.trail} onChange={set('trail')} onCommit={snap('trail', tick)} step={futures ? 1 : 0.1} min={tick} unit="pts" error={says('trail')} />}
+      </div>
 
-        {risk > 0 && reward > 0 && <p className="card-line num">Risk {money(risk, { cents: false })} to make {money(reward, { cents: false })}, {+(reward / risk).toFixed(1)} to 1</p>}
-        {elsewhere && <p className="error" role="alert">{elsewhere}</p>}
-        {heavy && <p className="caution">This risks more than the {money(left)} you have left{left < summary.limits.drawdownLeft ? ' today' : ''}.</p>}
+      {elsewhere && <p className="error" role="alert">{elsewhere}</p>}
+      {atOnce && <p className="small quiet">The market is already at this price or better, so this fills right away at about {price(last)}.</p>}
+      {heavy && <p className="caution">This risks more than the {money(left)} you have left{left < summary.limits.drawdownLeft ? ' today' : ''}.</p>}
+      <div className="card-actions">
         <button className="btn btn-wide card-send" disabled={!!problem || !!blocked}>
           {long ? 'Buy' : 'Sell'} {Number.isFinite(contracts) ? contracts : ''} {shortSymbol(symbol)} {type === 'market' ? 'now' : atOnce ? `now, near ${price(last)}` : `at ${price(ticket.entry)}`}
         </button>
-        <button type="button" className="btn btn-wide" onClick={clearTicket}>Discard</button>
+        <button type="button" className="btn btn-wide btn-plain" onClick={clearTicket}>Discard</button>
       </div>
     </form>
   )

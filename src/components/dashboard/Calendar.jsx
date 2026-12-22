@@ -36,8 +36,8 @@ export default function Calendar({ summary, onPick }) {
   const total = Object.entries(daily).filter(([d]) => d.startsWith(month)).reduce((s, [, v]) => s + v, 0)
 
   return (
-    <section className="calendar">
-      <div className="block-head">
+    <div className="calendar">
+      <div className="calendar-head">
         <h2>{formatDateKey(`${month}-01`, { month: 'long', year: 'numeric' })}</h2>
         <b className={`num ${tone(total)}`}>{signedMoney(total)}</b>
         <div className="calendar-nav">
@@ -62,7 +62,6 @@ export default function Calendar({ summary, onPick }) {
                   <span className="cell-date num">{+date.slice(8)}</span>
                   {events?.map((e) => <span key={e.label} className="cell-event">{e.label}</span>)}
                   {pnl != null && <b className={`num ${tone(pnl)}`}>{signedMoney(pnl, { cents: false })}</b>}
-                  {counts[date] && <small className="num">{plural(counts[date], 'trade')}</small>}
                 </>
               )
               const props = { className: 'cell', 'data-tone': pnl == null ? undefined : tone(pnl), 'data-outside': outside, 'data-today': date === today }
@@ -74,8 +73,8 @@ export default function Calendar({ summary, onPick }) {
           ]
         })}
       </div>
-      <p className="small quiet">Days run from 6 PM to 5 PM ET. Jobs, CPI and Fed mark releases that tend to move index futures.</p>
-    </section>
+      <p className="small quiet">A trading day runs from 6 PM to 5 PM ET. Jobs, CPI and Fed are releases that tend to move index futures.</p>
+    </div>
   )
 }
 

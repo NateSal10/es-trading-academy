@@ -1,7 +1,6 @@
 import { ChevronDown, Menu } from 'lucide-react'
-import { TABS, goTo, setShortcuts, useNow, useShortcutsOn } from '../lib/hooks'
-import { marketStatus } from '../lib/market'
-import { duration, money, signedMoney } from '../lib/format'
+import { TABS, goTo, setShortcuts, useShortcutsOn } from '../lib/hooks'
+import { money, signedMoney, tone } from '../lib/format'
 import { shortSymbol } from '../lib/instruments'
 import { setTheme, useThemeChoice } from '../lib/theme'
 import { useBalances } from './accounts/useSummary'
@@ -13,16 +12,6 @@ import Popover from './ui/Popover'
 import { Check, Segmented } from './ui/fields'
 import { Mark } from './ui/Icon'
 
-function Market() {
-  const status = marketStatus(useNow(30000))
-  return (
-    <div className="market num" data-phase={status.phase}>
-      <b>{status.label}</b>
-      <span>{status.nextLabel} in {duration(status.minutesLeft)}</span>
-    </div>
-  )
-}
-
 /** Keeps an open trade in view while you are on another tab. */
 function PositionChip() {
   const order = useDesk((s) => s.order)
@@ -30,22 +19,23 @@ function PositionChip() {
   if (!order) return null
   const side = order.side === 'LONG' ? 'Long' : 'Short'
   return (
-    <button type="button" className="position-chip num" data-side={order.side} onClick={() => goTo('practice')}>
+    <button type="button" className="position-chip num" onClick={() => goTo('practice')}>
       {order.status === 'open'
-        ? <>{side} {order.contracts} {shortSymbol(order.symbol)} <span>{open == null ? '' : signedMoney(open)}</span></>
+        ? <>{side} {order.contracts} {shortSymbol(order.symbol)} <span className={tone(open)}>{open == null ? '' : signedMoney(open)}</span></>
         : <>{order.side === 'LONG' ? 'Buy' : 'Sell'} order waiting</>}
     </button>
   )
 }
 
-export function AccountSwitcher({ onManage }) {
+/** `quiet` leaves the balance to a page that already leads with it. */
+function AccountSwitcher({ onManage, quiet }) {
   const accounts = useBalances()
   const activeId = useStore((s) => s.activeAccountId)
   const active = accounts.find((a) => a.id === activeId) ?? accounts[0]
   return (
     <Popover
       label="Switch account" className="account-button" align="end"
-      button={<><span>{active.name}</span><b className="num">{money(active.balance)}</b><ChevronDown size={15} /></>}
+      button={<><span>{active.name}</span><b className={quiet ? 'sr-only' : 'num'}>{money(active.balance)}</b><ChevronDown size={15} /></>}
     >
       {(close) => (
         <>
@@ -53,7 +43,7 @@ export function AccountSwitcher({ onManage }) {
             {accounts.map((a) => (
               <li key={a.id}>
                 <button type="button" className="menu-item account-row" aria-current={a.id === active.id} onClick={() => { useStore.getState().selectAccount(a.id); close() }}>
-                  <span>{a.name}</span><span className="num">{money(a.balance)}</span>
+                  <span>{a.name}</span><span className="num quiet">{money(a.balance)}</span>
                 </button>
               </li>
             ))}
@@ -85,8 +75,7 @@ export default function Header({ tab, email, onSignOut, onManageAccounts }) {
       </nav>
       <div className="header-right">
         {tab !== 'practice' && <PositionChip />}
-        <Market />
-        <AccountSwitcher onManage={onManageAccounts} />
+        <AccountSwitcher onManage={onManageAccounts} quiet={tab === 'dashboard'} />
         <Popover label="Menu" className="icon-btn" align="end" button={<Menu size={20} />}>
           {(close) => (
             <>

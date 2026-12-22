@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures'
 
 const time = (page) => page.locator('.replay-time')
+const jump = (page) => page.getByRole('button', { name: 'Speed and jumps' }).click()
 const forward = (page) => page.getByRole('button', { name: 'Forward 1 candle' })
 
 test.beforeEach(async ({ desk, page }) => {
@@ -17,6 +18,7 @@ test('steps, jumps, plays and stops at the end', async ({ page }) => {
   await expect(time(page)).toHaveText('Mon, Dec 21, 9:36 AM')
   await page.keyboard.press('ArrowLeft')
   await expect(time(page)).toHaveText('Mon, Dec 21, 9:35 AM')
+  await jump(page)
   await page.getByRole('button', { name: 'Next day' }).click()
   await expect(time(page)).toHaveText('Mon, Dec 21, 6:01 PM')
   await page.getByRole('button', { name: 'Previous day' }).click()
@@ -39,6 +41,7 @@ test('trades fill on every candle passed over, and are saved as replay', async (
   await desk.order({ stop: 2, target: 200 })
   await expect(desk.position).toBeVisible()
   await expect(page.locator('.replay')).toBeVisible()
+  await jump(page)
   await page.getByRole('button', { name: 'Next day' }).click()
   await expect(desk.result).toContainText('Stopped out')
   await expect(time(page)).not.toHaveText('Mon, Dec 21, 6:01 PM')

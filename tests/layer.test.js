@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { paintEdges } from '../src/lib/chart/layer'
 
-const colors = { blue: 'blue', red: 'red', ink: 'ink', surface: 'white' }
+const colors = { up: 'green', down: 'red', ink: 'ink', ground: 'white' }
 const canvas = () => {
   const drawn = []
   let fillStyle

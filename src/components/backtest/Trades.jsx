@@ -32,9 +32,9 @@ export default function Trades({ result, seconds, selected, onSelect }) {
   const { symbol, timeframe } = result.rules
 
   return (
-    <section className="block">
-      <div className="block-head">
-        <h2>Trades</h2>
+    <section className="trades">
+      <div className="chart-head">
+        <h2 className="sr-only">Trades</h2>
         <Segmented label="Show" value={filter} onChange={(f) => { setFilter(f); setLimit(PAGE) }} options={[{ value: 'all', label: 'All' }, { value: 'won', label: 'Won' }, { value: 'lost', label: 'Lost' }]} />
         <button type="button" className="btn btn-small" onClick={() => download(tradesToCsv(result.trades), `backtest-${shortSymbol(symbol).toLowerCase()}-${timeframe}.csv`)}>Download CSV</button>
       </div>
@@ -58,7 +58,7 @@ export default function Trades({ result, seconds, selected, onSelect }) {
               <tr key={t.id} aria-selected={t.number === selected} onClick={() => onSelect(t)}>
                 <td className="c-act num"><button type="button" className="link" aria-label={`Show trade ${t.number} on the chart`}>{t.number}</button></td>
                 <td className="c-time num quiet">{formatDateTime(t.openedAt)}</td>
-                <td className="c-name"><span className="side" data-side={t.side}>{t.side === 'LONG' ? 'Long' : 'Short'}</span></td>
+                <td className="c-name">{t.side === 'LONG' ? 'Long' : 'Short'}</td>
                 <td className={`c-main num right ${tone(t.pnl)}`}><b>{signedMoney(t.pnl)}</b></td>
                 <td className="c-r num right">{rMultiple(t.r)}</td>
                 <td className="num right" data-label="In">{price(t.entry)}</td>

@@ -126,11 +126,11 @@ test('the ticket explains what is wrong instead of sending it', async ({ desk, p
   await page.locator('.ticket-start').getByRole('button', { name: 'Buy' }).click()
   const { ticket } = desk
   const send = ticket.locator('.card-send')
-  await ticket.getByRole('radio', { name: 'Stop', exact: true }).click()
+  await desk.type('Stop')
   await desk.fill(ticket, 'Stop price', 5990)
   await expect(ticket.getByRole('alert')).toHaveText('A buy stop has to be above the current price.')
   await expect(send).toBeDisabled()
-  await ticket.getByRole('radio', { name: 'Market', exact: true }).click()
+  await desk.type('Market')
   await desk.fill(ticket, 'Contracts', 4)
   await expect(ticket.getByRole('alert')).toHaveText('Prop 50K can hold 3 at most.')
   await desk.fill(ticket, 'Contracts', 1)
@@ -148,7 +148,7 @@ test('a live trade keeps running on other tabs', async ({ desk, market, page }) 
   await market.bar(6003, 6022, 6003, 6020)
   await expect(page.locator('.toast')).toContainText('Target hit: +$1,000')
   await expect(page.locator('.position-chip')).toBeHidden()
-  await expect(page.locator('.rail-now')).toHaveText('$51,000')
+  await expect(page.getByTestId('balance')).toHaveText('$51,000')
 })
 
 test('a live trade survives a reload and catches up on what it missed', async ({ desk, market, page, db }) => {
@@ -247,6 +247,7 @@ test('a drawing keeps its place and times on another timeframe', async ({ desk, 
   await desk.open()
   await page.getByRole('radio', { name: '1m', exact: true }).click()
   const box = await page.locator('.chart-canvas').boundingBox()
+  await page.getByRole('button', { name: 'Draw' }).click()
   await page.getByRole('button', { name: 'Box', exact: true }).click()
   await page.mouse.move(box.x + 420, box.y + 250)
   await page.mouse.down()
@@ -260,7 +261,7 @@ test('a drawing keeps its place and times on another timeframe', async ({ desk, 
   await page.waitForTimeout(400)
   const edge = await page.locator('.chart-canvas').boundingBox()
   let found = null
-  for (let x = 40; x < edge.width - 80 && !found; x += 6) {
+  for (let x = edge.width - 80; x > 40 && !found; x -= 6) {
     for (const y of [0.3, 0.4, 0.5, 0.6]) {
       await page.mouse.move(box.x + x, box.y + edge.height * y)
       if (await page.locator('.chart').getAttribute('data-cursor') === 'pointer') { found = [box.x + x, box.y + edge.height * y]; break }
@@ -277,8 +278,14 @@ test('a drawing keeps its place and times on another timeframe', async ({ desk, 
 
   // Delete works on the drawing even if a field had focus, and never on another symbol's chart.
   await page.locator('.ticket-start').getByRole('button', { name: 'Buy' }).click()
+  // Close enough to fit on the chart as it is, so it doesn't rescale and move the drawing.
+  await desk.fill(desk.ticket, 'Stop loss', 5)
+  await desk.fill(desk.ticket, 'Target', 5)
+  await page.waitForTimeout(200)
+  const now = [found[0], found[1] + 14]
   await desk.ticket.getByLabel('Contracts', { exact: true }).focus()
-  await page.mouse.click(found[0], found[1] + 14)
+  await page.mouse.click(...now)
+  await expect(page.getByRole('button', { name: 'Delete drawing' })).toBeVisible()
   await page.getByRole('button', { name: 'Change symbol' }).click()
   await page.locator('.watchlist').getByRole('button', { name: /^NQ/ }).click()
   await page.keyboard.press('Delete')
@@ -286,7 +293,7 @@ test('a drawing keeps its place and times on another timeframe', async ({ desk, 
   await page.getByRole('button', { name: 'Change symbol' }).click()
   await page.locator('.watchlist').getByRole('button', { name: /^ES/ }).click()
   await page.waitForTimeout(400)
-  await page.mouse.click(found[0], found[1] + 14)
+  if (!await page.getByRole('button', { name: 'Delete drawing' }).isVisible()) await page.mouse.click(...now)
   await expect(page.getByRole('button', { name: 'Delete drawing' })).toBeVisible()
   await page.keyboard.press('Delete')
   await expect.poll(() => db.tables.user_settings.drawings.length).toBe(0)
@@ -349,7 +356,7 @@ for (const d of [1, -1]) {
 for (const { side, entry } of [{ side: 'Buy', entry: 6005 }, { side: 'Sell', entry: 5995 }]) {
   test(`${side}: a limit the market already meets says it fills now, and does`, async ({ desk, page }) => {
     await page.locator(`.ticket-start .${side.toLowerCase()}`).click()
-    await desk.ticket.getByRole('radio', { name: 'Limit', exact: true }).click()
+    await desk.type('Limit')
     await desk.fill(desk.ticket, 'Limit price', entry)
     await expect(desk.ticket).toContainText('fills right away at about 6,000.00')
     await expect(desk.ticket.locator('.card-send')).toContainText('now, near 6,000.00')
@@ -375,7 +382,7 @@ test('shares are capped at the price they will really fill at', async ({ desk, p
   await expect(page.locator('.symbol-button')).toContainText('AAPL6,000.00')
   // $40,000 buys 6 at 6,000. A sell limit far below fills at the market, whatever price is typed.
   await page.locator('.ticket-start .sell').click()
-  await desk.ticket.getByRole('radio', { name: 'Limit', exact: true }).click()
+  await desk.type('Limit')
   await desk.fill(desk.ticket, 'Limit price', 1000)
   await desk.fill(desk.ticket, 'Shares', 20)
   await expect(desk.ticket).toContainText('6 at most')
@@ -383,7 +390,7 @@ test('shares are capped at the price they will really fill at', async ({ desk, p
   await page.getByRole('button', { name: 'Discard' }).click()
   // Nor can a waiting order be moved up to where it is too big.
   await page.locator('.ticket-start .buy').click()
-  await desk.ticket.getByRole('radio', { name: 'Limit', exact: true }).click()
+  await desk.type('Limit')
   await desk.fill(desk.ticket, 'Limit price', 1000)
   await desk.fill(desk.ticket, 'Shares', 20)
   await desk.send()

@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { price } from '../../lib/format'
 
 const show = (value, grouped, asPrice) => {
@@ -108,5 +109,40 @@ export function Select({ label, value, onChange, options, hideLabel, ...rest }) 
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </div>
+  )
+}
+
+/** Something most people won't need, one press away. */
+export function Disclosure({ label, start = false, children }) {
+  const [open, setOpen] = useState(start)
+  return (
+    <div className="disclosure">
+      <button type="button" className="disclosure-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{label}<ChevronDown size={16} /></button>
+      {open && <div className="disclosure-body">{children}</div>}
+    </div>
+  )
+}
+
+/** Tabs for views that share one place on the page. `views` are { id, label }. The panel is `children`. */
+export function Views({ label, value, views, onChange, children }) {
+  const id = useId()
+  const list = useRef(null)
+  const move = (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const next = (views.findIndex((v) => v.id === value) + step + views.length) % views.length
+    onChange(views[next].id)
+    list.current.children[next].focus()
+  }
+  return (
+    <>
+      <div className="views" role="tablist" aria-label={label} ref={list} onKeyDown={move}>
+        {views.map((v) => (
+          <button key={v.id} type="button" role="tab" id={`${id}${v.id}`} aria-selected={v.id === value} aria-controls={`${id}panel`} tabIndex={v.id === value ? 0 : -1} onClick={() => onChange(v.id)}>{v.label}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${id}panel`} aria-labelledby={`${id}${value}`} className="view">{children}</div>
+    </>
   )
 }
