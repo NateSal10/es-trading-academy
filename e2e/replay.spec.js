@@ -55,7 +55,7 @@ test('protects an open replay trade', async ({ desk, page, db }) => {
   await expect(page.getByRole('radio', { name: '1m', exact: true })).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('button', { name: 'Leave replay' }).click()
   const dialog = page.getByRole('dialog', { name: 'Leave replay?' })
-  await dialog.getByRole('button', { name: 'Keep it' }).click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(desk.position).toBeVisible()
   await page.getByRole('button', { name: 'Leave replay' }).click()
   await dialog.getByRole('button', { name: 'Leave without saving' }).click()
@@ -65,11 +65,13 @@ test('protects an open replay trade', async ({ desk, page, db }) => {
 })
 
 test('a bigger timeframe never shows candles that haven’t finished', async ({ page }) => {
-  for (let i = 0; i < 7; i++) await forward(page).click() // clock is now 9:38
+  for (let i = 0; i < 7; i++) await forward(page).click() // clock is now 9:37
+  await expect(time(page)).toHaveText('Mon, Dec 21, 9:37 AM')
   await page.getByRole('radio', { name: '15m', exact: true }).click()
-  await expect(time(page)).toHaveText('Mon, Dec 21, 9:30 AM') // the 9:30 candle still has 7 minutes to go
+  // The 9:30 candle has 8 minutes to go, so the last one shown is 9:15, and it closed on the half hour.
+  await expect(page.locator('.chart-readout')).toContainText('9:15')
   await page.getByRole('radio', { name: '1m', exact: true }).click()
-  await expect(time(page)).toHaveText('Mon, Dec 21, 9:30 AM')
+  await expect(time(page)).toHaveText('Mon, Dec 21, 9:37 AM') // looking costs nothing
 })
 
 test('live prices don’t touch a replay trade', async ({ desk, market, page }) => {

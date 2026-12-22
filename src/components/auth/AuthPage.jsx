@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import '../../styles/auth.css'
-import { supabase } from '../../lib/supabase'
+import { linkError, supabase } from '../../lib/supabase'
 import { Mark } from '../ui/Icon'
 
 const TEXT = {
@@ -29,7 +29,7 @@ export default function AuthPage({ recovering, onRecovered }) {
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(linkError)
   const [message, setMessage] = useState(null)
   const text = TEXT[mode]
   const go = (next) => { setMode(next); setError(null); setMessage(null) }

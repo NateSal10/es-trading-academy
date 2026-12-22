@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { supabase } from './lib/supabase'
-import { goTo, useTab } from './lib/hooks'
+import { goTo, manageAccounts, useTab } from './lib/hooks'
 import useStore from './store'
 import useDesk from './store/desk'
+import { toast, useToasts } from './store/toast'
 import Header from './components/Header'
 import CommandPalette from './components/CommandPalette'
 import TradeRunner from './components/TradeRunner'
@@ -28,6 +29,7 @@ export default function App() {
   useEffect(() => {
     // Wait until we know who, if anyone, is signed in. Clearing before that would wipe saved work.
     if (loading) return
+    useToasts.getState().dropActions()
     if (userId) {
       useDesk.getState().claim(userId)
       useStore.getState().hydrate(userId)
@@ -43,7 +45,7 @@ export default function App() {
     <ErrorBoundary resetKey={userId}>
       <Suspense fallback={<main className="center"><p className="quiet">Loading…</p></main>}>
         {!userId || auth.recovering
-          ? <AuthPage recovering={auth.recovering} onRecovered={auth.doneRecovering} />
+          ? <AuthPage recovering={auth.recovering && !!userId} onRecovered={auth.doneRecovering} />
           : <Workspace auth={auth} userId={userId} />}
       </Suspense>
       <Toasts />
@@ -51,13 +53,25 @@ export default function App() {
   )
 }
 
+async function leave(signOut) {
+  const saved = await useStore.getState().finishSaving()
+  await signOut()
+  if (!saved) toast('Signed out before everything was saved. Your changes are kept on this device and will be saved when you sign in here again.', { tone: 'warn', ms: 15000 })
+}
+
 function Workspace({ auth, userId }) {
   const tab = useTab()
   const owner = useStore((s) => s.owner)
   const ready = useStore((s) => s.ready)
   const loadError = useStore((s) => s.loadError)
-  const [managing, setManaging] = useState(false)
+  const [managing, setManaging] = useState(null) // { reset } names an account to start over
   const retry = () => useStore.getState().hydrate(userId)
+
+  useEffect(() => {
+    const open = (e) => setManaging(e.detail ?? {})
+    window.addEventListener('manage-accounts', open)
+    return () => window.removeEventListener('manage-accounts', open)
+  }, [])
 
   // This device has nothing for this person yet, so there is nothing right to show until it loads.
   if (!ready && owner !== userId) {
@@ -66,26 +80,26 @@ function Workspace({ auth, userId }) {
       : <main className="center"><p className="quiet">Loading your accounts…</p></main>
   }
 
-  const manage = () => setManaging(true)
+  const signOut = () => leave(auth.signOut)
   return (
     <>
-      <Header tab={tab} email={auth.user.email} onSignOut={auth.signOut} onManageAccounts={manage} />
+      <Header tab={tab} email={auth.user.email} onSignOut={signOut} onManageAccounts={manageAccounts} />
       {loadError && (
         <div className="banner" role="alert">
-          You’re working offline. New trades are kept on this device until your data loads.
+          Your saved data can’t be reached. New trades are kept on this device and saved once it can.
           <button type="button" className="link" onClick={retry}>Try again</button>
         </div>
       )}
       <ErrorBoundary resetKey={tab}>
         <Suspense fallback={<main className="center"><p className="quiet">Loading…</p></main>}>
-          {tab === 'dashboard' && <DashboardPage onManageAccounts={manage} />}
+          {tab === 'dashboard' && <DashboardPage />}
           {tab === 'practice' && <PracticePage />}
           {tab === 'backtest' && <BacktestPage />}
         </Suspense>
       </ErrorBoundary>
       <TradeRunner />
-      <CommandPalette goTo={goTo} onManageAccounts={manage} onSignOut={auth.signOut} />
-      {managing && <AccountsDialog onClose={() => setManaging(false)} />}
+      <CommandPalette goTo={goTo} onManageAccounts={manageAccounts} onSignOut={signOut} />
+      {managing && <AccountsDialog reset={managing.reset} onClose={() => setManaging(null)} />}
     </>
   )
 }

@@ -2,46 +2,55 @@
 // is entered at the next candle's open, so nothing here can see ahead.
 
 import { ema, rsi, sma, vwap } from '../indicators'
-import { etParts, tradingDay } from '../time'
+import { etOffset, etParts, tradingDay } from '../time'
 import { isFuture, roundToTick } from '../instruments'
-import { advance, closeTrade } from '../trading/engine'
+import { advance, closeTrade, riskDollars } from '../trading/engine'
 import { rulesForSide, toMinutes } from './rules'
 import { measure } from './metrics'
 
 const inside = (minutes, start, end) => (start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end)
 
 /**
- * For each candle, the high-low range of the latest finished window from the same trading day.
- * A candle inside the window has no range yet.
+ * For each candle, the high-low range of the latest finished window, for the rest of that trading
+ * day. A window that ends with the session, between 5 and 6 PM, serves the next day instead. A candle
+ * inside the window has no range yet.
  */
 export function windowRanges(clock, candles, start, end) {
   const from = toMinutes(start)
   const to = toMinutes(end)
+  const lastsOvernight = to >= 17 * 60 && to <= 18 * 60
   const ranges = []
   const at = new Array(candles.length).fill(null)
   let current = null
   let finished = null
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i]
-    if (inside(clock[i].minutes, from, to)) {
-      if (!current || current.day !== clock[i].day) {
-        current = { id: ranges.length, day: clock[i].day, high: c.high, low: c.low, start: c.time, end: c.time }
+    const { minutes, day, local } = clock[i]
+    if (inside(minutes, from, to)) {
+      const occasion = Math.floor((local - from * 60) / 86400) // which day's window this is, even past midnight
+      if (current?.occasion !== occasion) {
+        current = { id: ranges.length, occasion, high: c.high, low: c.low, start: c.time, end: c.time }
         ranges.push(current)
       } else {
         current.high = Math.max(current.high, c.high)
         current.low = Math.min(current.low, c.low)
       }
+      current.day = day
       finished = null
     } else {
-      if (current) { finished = current; current = null }
-      if (finished && finished.day === clock[i].day) { at[i] = finished; finished.end = c.time }
+      if (current) {
+        finished = current
+        if (lastsOvernight) finished.day = day
+        current = null
+      }
+      if (finished?.day === day) { at[i] = finished; finished.end = c.time }
     }
   }
   return { ranges, at }
 }
 
 /** Follow each range from breakout to retest. `armed[i]` is the setup still waiting after candle i. */
-function breakouts(candles, { at }) {
+function breakouts(candles, { at }, symbol) {
   const armed = new Array(candles.length).fill(null)
   let id = null
   let direction = 0
@@ -51,17 +60,18 @@ function breakouts(candles, { at }) {
     if (!range) { id = null; continue }
     if (range.id !== id) { id = range.id; direction = 0; done = false }
     const c = candles[i]
-    const middle = (range.high + range.low) / 2
+    const middle = roundToTick((range.high + range.low) / 2, symbol) // where the order actually rests
+    const tradable = middle > range.low && middle < range.high
     if (direction === 1 && c.low <= middle) done = true
     if (direction === -1 && c.high >= middle) done = true
     if (!direction) direction = c.close > range.high ? 1 : c.close < range.low ? -1 : 0
-    if (direction && !done && range.high > range.low) armed[i] = { range, middle, side: direction === 1 ? 'LONG' : 'SHORT' }
+    if (direction && !done && tradable) armed[i] = { range, middle, side: direction === 1 ? 'LONG' : 'SHORT' }
   }
   return armed
 }
 
 /** Turn conditions into functions of a candle index. */
-function compile(conditions, candles, clock, futures) {
+function compile(conditions, candles, clock, symbol) {
   const closes = candles.map((c) => c.close)
   const cache = {}
   const once = (key, make) => (cache[key] ??= make())
@@ -76,12 +86,14 @@ function compile(conditions, candles, clock, futures) {
           : closes[i - 1] >= line[i - 1] && closes[i] < line[i]) }
       }
       case 'vwap': {
-        const line = once('vwap', () => vwap(candles, { futures }))
+        const line = once('vwap', () => vwap(candles, { futures: isFuture(symbol) }))
+        // VWAP starts again each session, and starting again isn't a cross.
+        const continues = (i) => i > 0 && clock[i].day === clock[i - 1].day
         const tests = {
           above: (i) => closes[i] > line[i],
           below: (i) => closes[i] < line[i],
-          crosses_above: (i) => i > 0 && closes[i - 1] <= line[i - 1] && closes[i] > line[i],
-          crosses_below: (i) => i > 0 && closes[i - 1] >= line[i - 1] && closes[i] < line[i],
+          crosses_above: (i) => continues(i) && closes[i - 1] <= line[i - 1] && closes[i] > line[i],
+          crosses_below: (i) => continues(i) && closes[i - 1] >= line[i - 1] && closes[i] < line[i],
         }
         return { join: c.join, test: tests[c.operator] }
       }
@@ -103,7 +115,7 @@ function compile(conditions, candles, clock, futures) {
         return { join: c.join, test: (i) => closes[i] >= c.low && closes[i] <= c.high }
       case 'break_retest': {
         const windows = once(`range${c.start}${c.end}`, () => windowRanges(clock, candles, c.start, c.end))
-        return { join: c.join, setup: once(`break${c.start}${c.end}`, () => breakouts(candles, windows)), reward: c.reward }
+        return { join: c.join, setup: once(`break${c.start}${c.end}`, () => breakouts(candles, windows, symbol)), reward: c.reward }
       }
       default:
         throw new Error(`Unknown rule: ${c.type}`)
@@ -132,10 +144,9 @@ function decide(compiled, side, i) {
 }
 
 export function runBacktest(candles, rules) {
-  const futures = isFuture(rules.symbol)
-  const clock = candles.map((c) => ({ minutes: etParts(c.time).minutes, day: tradingDay(c.time) }))
+  const clock = candles.map((c) => ({ minutes: etParts(c.time).minutes, day: tradingDay(c.time), local: c.time + etOffset(c.time) }))
   const sides = rules.direction === 'BOTH' ? ['LONG', 'SHORT'] : [rules.direction]
-  const compiled = sides.map((side) => ({ side, rules: compile(rulesForSide(rules, side), candles, clock, futures) }))
+  const compiled = sides.map((side) => ({ side, rules: compile(rulesForSide(rules, side), candles, clock, rules.symbol) }))
 
   const trades = []
   const equity = []
@@ -147,7 +158,8 @@ export function runBacktest(candles, rules) {
 
   const book = (trade, i) => {
     const pnl = Math.round((trade.pnl - rules.commission * rules.contracts) * 100) / 100
-    trades.push({ ...trade, number: trades.length + 1, gross: trade.pnl, pnl, bars: i - openedAt + 1, entryIndex: openedAt, exitIndex: i })
+    const risk = riskDollars(trade)
+    trades.push({ ...trade, number: trades.length + 1, gross: trade.pnl, pnl, r: risk > 0 ? Math.round((pnl / risk) * 100) / 100 : 0, bars: i - openedAt + 1, entryIndex: openedAt, exitIndex: i })
     balance = Math.round((balance + pnl) * 100) / 100
     order = null
   }
@@ -155,7 +167,7 @@ export function runBacktest(candles, rules) {
   for (let i = 0; i < candles.length; i++) {
     const bar = candles[i]
 
-    if (!order && i > 0) {
+    if (!order && i > 0 && balance > 0) {
       const plans = compiled.map((c) => decide(c.rules, c.side, i - 1)).filter(Boolean)
       // Both sides at once means the rules contradict each other, so stay out.
       const plan = plans.length === 1 ? plans[0] : null
@@ -171,7 +183,7 @@ export function runBacktest(candles, rules) {
       } else if (plan?.kind === 'retest') {
         const { range, middle } = plan.setup
         const d = plan.side === 'LONG' ? 1 : -1
-        const entry = roundToTick(middle, rules.symbol)
+        const entry = middle
         const sl = d === 1 ? range.low : range.high
         const limit = {
           ...base, type: 'limit', side: plan.side, status: 'working', entry, sl,
@@ -202,6 +214,7 @@ export function runBacktest(candles, rules) {
 
   return {
     rules, candles, trades, equity,
+    broke: balance <= 0 ? trades.at(-1).closedAt : null, // the money ran out, and the test stopped there
     ranges: rangesFor(rules, candles, clock),
     metrics: measure(trades, equity, clock, rules.startingBalance),
   }

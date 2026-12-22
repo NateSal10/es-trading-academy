@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { runBacktest, windowRanges } from '../src/lib/backtest/run'
-import { checkRules, defaultRules, makeCondition, restoreRules } from '../src/lib/backtest/rules'
+import { checkRules, defaultRules, makeCondition, restoreRules, tidyPoints } from '../src/lib/backtest/rules'
 import { tradesToCsv } from '../src/lib/backtest/csv'
+import { etOffset, etParts, etToUnix, tradingDay } from '../src/lib/time'
 import { ema, rsi, sma, vwap } from '../src/lib/indicators'
 import { simCandles } from '../src/data/simData'
 import { fairValueGaps, liquidityLevels, openingBoxes, orderBlocks } from '../src/lib/chart/zones'
@@ -81,12 +82,54 @@ describe('break and retest', () => {
   })
   it('does not know the range until its window has closed', () => {
     const c = bars(base)
-    const clock = c.map((b, i) => ({ minutes: 480 + i * 5, day: 'x' }))
+    const clock = c.map((b, i) => ({ minutes: 480 + i * 5, day: 'x', local: 480 * 60 + i * 300 }))
     expect(windowRanges(clock, c, '08:00', '08:15').at.slice(0, 4).map((r) => r && [r.low, r.high])).toEqual([null, null, null, [90, 110]])
   })
 })
 
+describe('time ranges around the end of a session', () => {
+  const clockOf = (c) => c.map((b) => ({ minutes: etParts(b.time).minutes, day: tradingDay(b.time), local: b.time + etOffset(b.time) }))
+  // Hourly candles, 3 PM to 9 PM ET with the 5 PM break left out. Each one's high is its hour.
+  const hours = (list) => list.map((h) => ({ time: etToUnix('2026-12-22', h * 60), open: 1, high: h, low: h - 1, close: 1 }))
+  it('keep a window that crosses 6 PM whole', () => {
+    const c = hours([15, 16, 18, 19, 20, 21])
+    const { ranges, at } = windowRanges(clockOf(c), c, '16:00', '20:00')
+    expect(ranges).toHaveLength(1)
+    expect([at[4].low, at[4].high]).toEqual([15, 19])
+  })
+  it('carry a window that ends the session into the next day', () => {
+    const c = hours([14, 15, 16, 18, 19])
+    const { at } = windowRanges(clockOf(c), c, '15:00', '17:00')
+    expect([at[3].low, at[3].high]).toEqual([14, 16])
+  })
+})
+
 describe('results', () => {
+  it('count the fee in R, so it agrees with the profit', () => {
+    const quick = bars([...flat(5), [100, 104, 100, 103], [103, 103.75, 103, 103.5], ...flat(3, 103)])
+    const { trades } = runBacktest(quick, rules({ symbol: 'MES=F', conditions: [cond('ma_cross', { period: 3 })], direction: 'LONG', stop: 0.5, target: 0.5, commission: 4 }))
+    expect(trades[0]).toMatchObject({ gross: 2.5, pnl: -1.5, r: -0.6 })
+  })
+  it('stop once the money runs out', () => {
+    const falling = bars(Array.from({ length: 200 }, (_, i) => [1000 - i, 1000 - i, 990 - i, 999 - i]))
+    const out = runBacktest(falling, rules({ conditions: [cond('range_price', { high: 5000, low: 1 })], direction: 'LONG', stop: 5, target: 50, startingBalance: 1000 }))
+    expect(out.trades).toHaveLength(4)
+    expect(out.broke).toBe(out.trades[3].closedAt)
+  })
+  it('take one trade from each breakout, whatever the range rounds to', () => {
+    // 90 to 110.25: the middle is 100.125, so the order rests at 100.25.
+    const path = bars([[100, 110.25, 95, 105], [105, 108, 90, 100], [100, 106, 98, 104], [104, 115, 103, 114], [114, 116, 105, 106],
+      [106, 107, 100.25, 106], [106, 125, 105, 120], [120, 121, 100.25, 110], [110, 130, 109, 128], [128, 129, 100.25, 120], [120, 121, 119, 120]])
+    const { trades } = runBacktest(path, rules({ conditions: [cond('break_retest', { reward: 1 })], direction: 'BOTH' }))
+    expect(trades).toHaveLength(1)
+  })
+  it('don’t count VWAP starting over as a cross', () => {
+    const at = (h, p, v) => ({ time: etToUnix('2026-12-22', h * 60), open: p, high: p + 1, low: p - 1, close: p, volume: v })
+    const c = [at(14, 100, 5), at(15, 100, 5), at(16, 90, 5), at(18, 95, 1), at(19, 95, 1), at(20, 95, 1)]
+    c[3] = { ...c[3], high: 95, low: 90 } // closes above its own average, having closed below yesterday's
+    expect(runBacktest(c, rules({ timeframe: '1h', conditions: [cond('vwap', { operator: 'crosses_above' })], direction: 'LONG' })).trades).toHaveLength(0)
+  })
+
   it('add up on a long simulated run', () => {
     const candles = simCandles('ES=F', 300, Date.parse('2026-12-22T15:00:00Z') / 1000)
     const result = runBacktest(candles, defaultRules())
@@ -159,5 +202,20 @@ describe('timeline', () => {
     expect([0, 90, 120, 1060, -60].map((x) => t.indexOf(x))).toEqual([0, 1.5, 2, 4, -1])
     expect(t.indexOf(500)).toBeCloseTo(2.99)
     expect([-1, 0, 3, 5].map((i) => t.timeAt(i))).toEqual([-60, 0, 1000, 1120])
+  })
+})
+
+describe('stops and targets', () => {
+  it('have to be at least a tick, and are rounded to one', () => {
+    expect(checkRules(rules({ stop: 0.1 }), 300).form).toMatch(/from 0.25/)
+    expect(checkRules(rules({ stop: Infinity }), 300).ok).toBe(false)
+    expect([tidyPoints(0.1, 'ES=F'), tidyPoints(10.1, 'ES=F')]).toEqual([0.25, 10])
+  })
+  it('don’t matter to break and retest, which sets its own', () => {
+    expect(checkRules(rules({ stop: NaN, conditions: [cond('break_retest')] }), 300).ok).toBe(true)
+  })
+  it('two break and retest rules can only be joined with or', () => {
+    const pair = (join) => checkRules(rules({ conditions: [cond('break_retest'), cond('break_retest', { join })] }), 300).ok
+    expect([pair('AND'), pair('OR')]).toEqual([false, true])
   })
 })

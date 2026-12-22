@@ -61,6 +61,10 @@ export function summarize(account, allTrades, today = tradingDay(Date.now() / 10
   let rCount = 0
   const daily = {}
   const equity = []
+  const rules = account.rules
+  // Reaching a limit closes a real account, or locks it for the day. Winning it back doesn't undo that.
+  let blown = !!rules && peak - balance >= rules.maxDrawdown
+  let dailyHit = false
 
   for (const t of trades) {
     const pnl = Number(t.pnl) || 0
@@ -70,6 +74,8 @@ export function summarize(account, allTrades, today = tradingDay(Date.now() / 10
     if (Number.isFinite(t.r)) { rTotal += t.r; rCount++ }
     const day = tradingDayOf(t.date)
     if (day) daily[day] = cents((daily[day] || 0) + pnl)
+    if (rules && cents(peak - balance) >= rules.maxDrawdown) blown = true
+    if (rules && day === today && -daily[day] >= rules.dailyLoss) dailyHit = true
     equity.push({ date: t.date, balance, pnl, peak })
   }
 
@@ -86,7 +92,7 @@ export function summarize(account, allTrades, today = tradingDay(Date.now() / 10
   const todayPnl = daily[today] || 0
   const drawdown = cents(peak - balance)
   const bestDay = dayValues.length ? Math.max(...dayValues) : 0
-  const rules = account.rules
+  const drawdownLeft = rules && (blown ? 0 : cents(rules.maxDrawdown - drawdown))
   const decided = wins + losses
 
   return {
@@ -105,15 +111,33 @@ export function summarize(account, allTrades, today = tradingDay(Date.now() / 10
     tradingDays: dayValues.length,
     limits: rules && {
       dailyUsed: Math.max(0, -todayPnl),
-      dailyLeft: Math.max(0, cents(rules.dailyLoss + Math.min(0, todayPnl))),
-      drawdownLeft: Math.max(0, cents(rules.maxDrawdown - drawdown)),
+      // Whichever limit is nearer is the one that stops you.
+      dailyLeft: dailyHit ? 0 : Math.min(cents(rules.dailyLoss + Math.min(0, todayPnl)), drawdownLeft),
+      drawdownLeft,
       floor: cents(peak - rules.maxDrawdown),
       target: account.startingBalance + rules.profitTarget,
       toTarget: Math.max(0, cents(rules.profitTarget - net)),
-      passed: net >= rules.profitTarget,
-      blown: drawdown >= rules.maxDrawdown,
-      dailyHit: -todayPnl >= rules.dailyLoss,
+      passed: net >= rules.profitTarget && !blown,
+      blown, dailyHit,
       bestDayShare: net > 0 ? (bestDay / net) * 100 : null,
     },
   }
+}
+
+/** Limits as they stand with a trade still open, since its loss counts too. */
+export function limitsWithOpen(summary, open) {
+  const { limits, account, todayPnl, drawdown } = summary
+  if (!open) return { ...limits, todayPnl }
+  const drawdownLeft = limits.blown ? 0 : Math.max(0, cents(account.rules.maxDrawdown - Math.max(0, drawdown - open)))
+  const day = cents(todayPnl + open)
+  return {
+    ...limits, todayPnl: day, drawdownLeft,
+    dailyLeft: limits.dailyHit ? 0 : Math.max(0, Math.min(cents(account.rules.dailyLoss + Math.min(0, day)), drawdownLeft)),
+  }
+}
+
+/** The most an account may hold: a contract limit for futures, four times its balance for shares. */
+export function maxSize(account, balance, future, price) {
+  if (future) return maxContracts(account)
+  return price > 0 ? Math.max(0, Math.floor((balance * 4) / price)) : undefined
 }

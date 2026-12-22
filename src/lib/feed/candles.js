@@ -1,4 +1,4 @@
-import { addDays, etParts, etToUnix, SESSION_START } from '../time'
+import { addDays, barDay, etParts, etToUnix, SESSION_START } from '../time'
 
 // `interval` is what we ask Yahoo for; `seconds` is the size of the candle we draw.
 export const TIMEFRAMES = {
@@ -54,6 +54,9 @@ export function mergeCandles(existing, fresh) {
   return [...existing.slice(0, cut), ...fresh]
 }
 
+// Yahoo sends stock prices as 32-bit floats, so 341.56 arrives as 341.55999755859375.
+const clean = (p) => (p == null ? null : +p.toFixed(Math.abs(p) < 1 ? 4 : 2))
+
 /** Read Yahoo's chart payload into clean ascending candles, or null if there is nothing usable. */
 export function parseYahoo(data, seconds) {
   const result = data?.chart?.result?.[0]
@@ -61,7 +64,7 @@ export function parseYahoo(data, seconds) {
   if (!result?.timestamp || !quote) return null
   const rows = []
   result.timestamp.forEach((time, i) => {
-    const open = quote.open?.[i], high = quote.high?.[i], low = quote.low?.[i], close = quote.close?.[i]
+    const [open, high, low, close] = ['open', 'high', 'low', 'close'].map((k) => clean(quote[k]?.[i]))
     if (open == null || high == null || low == null || close == null) return
     rows.push({ time, open, high: Math.max(high, open, close), low: Math.min(low, open, close), close, volume: quote.volume?.[i] || 0 })
   })
@@ -70,9 +73,9 @@ export function parseYahoo(data, seconds) {
   // or every poll would add another partial candle.
   const out = []
   for (const row of rows) {
-    const time = seconds < 86400 ? Math.floor(row.time / seconds) * seconds : row.time
+    const time = seconds < 86400 ? Math.floor(row.time / seconds) * seconds : etToUnix(barDay(row.time))
     const last = out[out.length - 1]
-    const sameBar = last && (time <= last.time || (seconds >= 86400 && etParts(time).date === etParts(last.time).date))
+    const sameBar = last && time <= last.time
     if (sameBar) {
       last.high = Math.max(last.high, row.high)
       last.low = Math.min(last.low, row.low)

@@ -24,7 +24,9 @@ function weeksOf(month) {
 
 export default function Calendar({ summary, onPick }) {
   const { daily, trades, today } = summary
-  const [month, setMonth] = useState(today.slice(0, 7))
+  const now = today.slice(0, 7)
+  const [picked, setMonth] = useState(null) // null follows the current month
+  const month = picked ?? now
   const counts = useMemo(() => {
     const out = {}
     for (const t of trades) { const d = tradingDayOf(t.date); out[d] = (out[d] ?? 0) + 1 }
@@ -33,12 +35,12 @@ export default function Calendar({ summary, onPick }) {
   const total = Object.entries(daily).filter(([d]) => d.startsWith(month)).reduce((s, [, v]) => s + v, 0)
 
   return (
-    <section className="block calendar">
+    <section className="calendar">
       <div className="block-head">
         <h2>{formatDateKey(`${month}-01`, { month: 'long', year: 'numeric' })}</h2>
         <b className={`num ${tone(total)}`}>{signedMoney(total)}</b>
         <div className="calendar-nav">
-          {month !== today.slice(0, 7) && <button type="button" className="btn btn-small" onClick={() => setMonth(today.slice(0, 7))}>This month</button>}
+          {month !== now && <button type="button" className="btn btn-small" onClick={() => setMonth(null)}>This month</button>}
           <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={18} /></button>
           <button type="button" className="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={18} /></button>
         </div>
@@ -46,7 +48,7 @@ export default function Calendar({ summary, onPick }) {
       <div className="calendar-grid">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Week'].map((d) => <span key={d} className="calendar-day small quiet">{d}</span>)}
         {weeksOf(month).map((week) => {
-          const traded = week.filter((d) => d in daily)
+          const traded = week.filter((d) => d in daily && d.startsWith(month)) // so the weeks add up to the month
           const sum = traded.reduce((s, d) => s + daily[d], 0)
           return [
             ...week.map((date) => {

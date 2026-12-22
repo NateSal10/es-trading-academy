@@ -6,9 +6,10 @@ import useStore from '../../store'
 import { useFeed, useRetry } from '../../lib/feed/feed'
 import { aggregate, TIMEFRAMES } from '../../lib/feed/candles'
 import { FUTURES, shortSymbol } from '../../lib/instruments'
-import { checkRules, restoreRules } from '../../lib/backtest/rules'
+import { checkRules, restoreRules, tidyPoints } from '../../lib/backtest/rules'
 import { runBacktest } from '../../lib/backtest/run'
-import { duration, money, percent, plural, rMultiple, signedMoney, tone } from '../../lib/format'
+import { duration, money, percent, plural, price, rMultiple, signed, signedMoney, tone } from '../../lib/format'
+import { reveal } from '../../lib/hooks'
 import { formatDay } from '../../lib/time'
 import Chart from '../chart/Chart'
 import LinePlot from '../ui/LinePlot'
@@ -19,10 +20,13 @@ import Trades from './Trades'
 const SYMBOLS = Object.entries(FUTURES).map(([value, f]) => ({ value, label: f.root }))
 const FRAMES = ['1m', '5m', '15m', '30m', '1h'].map((t) => ({ value: t, label: t }))
 
+// Kept while you look at another tab.
+let lastRun = null
+
 export default function BacktestPage() {
   const saved = useStore((s) => s.rules)
   const [rules, setRules] = useState(() => restoreRules(saved))
-  const [result, setResult] = useState(null)
+  const [result, setResult] = useState(lastRun)
   const results = useRef(null)
   const { seconds } = TIMEFRAMES[rules.timeframe]
   const feed = useFeed(rules.symbol, rules.timeframe)
@@ -36,10 +40,11 @@ export default function BacktestPage() {
   }
 
   const run = () => {
-    setResult({ ...runBacktest(feed.candles, rules), source: feed.source })
-    if (window.matchMedia('(max-width: 960px)').matches) requestAnimationFrame(() => results.current?.scrollIntoView({ behavior: 'smooth' }))
+    lastRun = { ...runBacktest(feed.candles, rules), source: feed.source }
+    setResult(lastRun)
+    if (window.matchMedia('(max-width: 960px)').matches) requestAnimationFrame(() => reveal(results.current, 'start'))
   }
-  const stale = result && result.rules !== rules
+  const stale = result && JSON.stringify(result.rules) !== JSON.stringify(rules)
 
   return (
     <main className="page backtest">
@@ -61,6 +66,7 @@ export default function BacktestPage() {
       </form>
 
       <div className="results" ref={results}>
+        <p className="sr-only" role="status">{result && !stale && `Backtest finished: ${signedMoney(result.metrics.net)} from ${plural(result.metrics.trades, 'trade')}.`}</p>
         {feed.status === 'error' && <div className="notice"><p>Prices couldn’t be loaded.</p><button type="button" className="btn btn-small" onClick={retry}>Try again</button></div>}
         {stale && <div className="notice"><p>You’ve changed the rules since this run. Run it again to update the results.</p></div>}
         {result
@@ -75,7 +81,7 @@ const isBig = (symbol) => FUTURES[symbol].stop === 80
 /** Nasdaq moves about four times as many points as the S&P, so keep the stop and target comparable. */
 const scaled = (rules, symbol) => {
   const k = isBig(symbol) ? 4 : 0.25
-  return { stop: rules.stop * k, target: rules.target * k }
+  return { stop: tidyPoints(rules.stop * k, symbol), target: tidyPoints(rules.target * k, symbol) }
 }
 
 const spanOf = (candles) => (candles.length ? `${formatDay(candles[0].time)} to ${formatDay(candles.at(-1).time)}` : '')
@@ -107,13 +113,14 @@ function Results({ result }) {
   const markers = useMemo(() => {
     const place = (time) => shown.findLast((c) => c.time <= time)?.time ?? time
     const picked = trades.find((t) => t.number === selected)
+    const seen = new Set() // one mark of each kind per candle, however many trades it holds
     return (picked ? [picked] : trades).flatMap((t) => {
       const long = t.side === 'LONG'
       return [
-        { time: place(t.openedAt), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? 'blue' : 'red', text: picked ? `${long ? 'Buy' : 'Sell'} ${t.entry.toFixed(2)}` : '' },
-        { time: place(t.closedAt), position: long ? 'aboveBar' : 'belowBar', shape: 'square', color: 'ink2', size: 0.6, text: picked ? `Out ${t.exit.toFixed(2)}` : '' },
+        { time: place(t.openedAt), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? 'blue' : 'red', text: picked ? `${long ? 'Buy' : 'Sell'} ${price(t.entry)}` : '' },
+        { time: place(t.closedAt), position: long ? 'aboveBar' : 'belowBar', shape: 'square', color: 'ink2', size: 0.6, text: picked ? `Out ${price(t.exit)}` : '' },
       ]
-    }).sort((a, b) => a.time - b.time)
+    }).filter((m) => { const key = `${m.time}${m.position}${m.shape}`; return !seen.has(key) && seen.add(key) }).sort((a, b) => a.time - b.time)
   }, [trades, shown, selected])
   const focus = useMemo(() => {
     const t = trades.find((x) => x.number === selected)
@@ -128,7 +135,7 @@ function Results({ result }) {
 
   const select = (number) => {
     setSelected(number)
-    chart.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    reveal(chart.current)
   }
   // Escape goes back to showing every trade.
   useEffect(() => {
@@ -145,26 +152,38 @@ function Results({ result }) {
         <p>
           {m.trades
             ? <>{plural(m.trades, 'trade')} in {plural(m.days, 'trading day')}, {spanOf(candles)}.{m.trades < 30 && ' That’s too few to tell skill from luck.'}</>
-            : <>These rules never triggered in {plural(m.days, 'trading day')}, {spanOf(candles)}. Try loosening one.</>}
+            : <>These rules never triggered in {plural(m.days, 'trading day')}, {spanOf(candles)}. {rules.conditions.some((c) => c.period >= candles.length) ? `There are only ${candles.length} candles here, fewer than your average needs. Use a shorter period or smaller candles.` : 'Try loosening one.'}</>}
+          {result.broke && <> <b>The balance ran out on {formatDay(result.broke)}, so the test stopped there.</b></>}
           {result.source === 'sim' && <> <b>These were simulated prices, so the result says nothing about the real market.</b></>}
         </p>
       </section>
 
       {m.trades > 0 && (
-        <dl className="metrics num">
+        <div className="metrics num">
           {[
-            ['Win rate', percent(m.winRate)],
-            ['Profit factor', m.profitFactor === Infinity ? 'No losses' : m.profitFactor?.toFixed(2) ?? '–'],
-            ['Average trade', signedMoney(m.expectancy)],
-            ['Average R', rMultiple(m.averageR)],
-            ['Average win', signedMoney(m.averageWin)],
-            ['Average loss', signedMoney(m.averageLoss)],
-            ['Largest drawdown', `${money(m.maxDrawdown)} (${percent(m.maxDrawdownPct, 1)})`],
-            ['Longest losing run', plural(m.lossStreak, 'trade')],
-            ['Time in a trade', duration((m.averageBars * seconds) / 60)],
-            ['Sharpe ratio', m.sharpe?.toFixed(2) ?? '–'],
-          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-        </dl>
+            ['Does it pay?', [
+              ['Win rate', percent(m.winRate)],
+              ['Profit factor', m.profitFactor === Infinity ? 'No losses' : m.profitFactor?.toFixed(2) ?? '–'],
+              ['Average trade', signedMoney(m.expectancy)],
+              ['Average R', rMultiple(m.averageR)],
+            ]],
+            ['What a trade looks like', [
+              ['Average win', signedMoney(m.averageWin)],
+              ['Average loss', signedMoney(m.averageLoss)],
+              ['Time in a trade', duration((m.averageBars * seconds) / 60)],
+            ]],
+            ['Could you sit through it?', [
+              ['Largest drawdown', `${money(m.maxDrawdown)} (${percent(m.maxDrawdownPct, 1)})`],
+              ['Longest losing run', plural(m.lossStreak, 'trade')],
+              ['Sharpe ratio', signed(m.sharpe)],
+            ]],
+          ].map(([title, rows]) => (
+            <section key={title}>
+              <h2>{title}</h2>
+              <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+            </section>
+          ))}
+        </div>
       )}
 
       <section className="block" ref={chart}>
@@ -183,7 +202,7 @@ function Results({ result }) {
         </section>
       )}
       {m.trades > 0 && <Trades result={result} seconds={seconds} selected={selected} onSelect={(t) => select(t.number)} />}
-      <p className="small quiet">Entries happen at the open after a signal. If one candle touches both the stop and the target, the stop counts. Slippage isn’t included.</p>
+      <p className="small quiet">Entries happen at the open after a signal. If one candle touches both the stop and the target, the stop counts. Slippage isn’t included. R is profit after fees, divided by what the stop put at risk.</p>
     </>
   )
 }

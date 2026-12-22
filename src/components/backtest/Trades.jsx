@@ -39,7 +39,7 @@ export default function Trades({ result, seconds, selected, onSelect }) {
         <button type="button" className="btn btn-small" onClick={() => download(tradesToCsv(result.trades), `backtest-${shortSymbol(symbol).toLowerCase()}-${timeframe}.csv`)}>Download CSV</button>
       </div>
       <div className="table-scroll">
-        <table className="table backtest-trades">
+        <table className="table stack backtest-trades">
           <thead>
             <tr>
               {COLUMNS.map((c) => (
@@ -52,13 +52,13 @@ export default function Trades({ result, seconds, selected, onSelect }) {
           <tbody>
             {rows.slice(0, limit).map((t) => (
               <tr key={t.id} aria-selected={t.number === selected} onClick={() => onSelect(t)}>
-                <td className="num"><button type="button" className="link" aria-label={`Show trade ${t.number} on the chart`}>{t.number}</button></td>
-                <td className="num quiet">{formatDateTime(t.openedAt)}</td>
-                <td><span className="side" data-side={t.side}>{t.side === 'LONG' ? 'Long' : 'Short'}</span></td>
-                <td className={`num right ${tone(t.pnl)}`}><b>{signedMoney(t.pnl)}</b></td>
+                <td className="c-act num"><button type="button" className="link" aria-label={`Show trade ${t.number} on the chart`}>{t.number}</button></td>
+                <td className="c-time num quiet">{formatDateTime(t.openedAt)}</td>
+                <td className="c-name"><span className="side" data-side={t.side}>{t.side === 'LONG' ? 'Long' : 'Short'}</span></td>
+                <td className={`c-main num right ${tone(t.pnl)}`}><b>{signedMoney(t.pnl)}</b></td>
                 <td className="num right">{rMultiple(t.r)}</td>
-                <td className="num right">{price(t.entry)}</td>
-                <td className="num right">{price(t.exit)}</td>
+                <td className="num right" data-label="In">{price(t.entry)}</td>
+                <td className="num right" data-label="Out">{price(t.exit)}</td>
                 <td>{REASON[t.reason]}</td>
                 <td className="num right">{duration((t.bars * seconds) / 60)}</td>
               </tr>

@@ -4,7 +4,7 @@ import { EVENTS_BY_DATE, nextEvent } from '../../data/economicCalendar'
 import { CONSISTENCY } from '../../lib/trading/account'
 import { formatDateKey, formatDay, tradingDayOf } from '../../lib/time'
 import { money, percent, plural, rMultiple, signedMoney, tone } from '../../lib/format'
-import { goTo } from '../../lib/hooks'
+import { goTo, manageAccounts } from '../../lib/hooks'
 import { useSummary } from '../accounts/useSummary'
 import LinePlot from '../ui/LinePlot'
 import Modal from '../ui/Modal'
@@ -13,7 +13,7 @@ import Calendar from './Calendar'
 import DailyBars from './DailyBars'
 import TradeTable from './TradeTable'
 
-export default function DashboardPage({ onManageAccounts }) {
+export default function DashboardPage() {
   const summary = useSummary()
   const [day, setDay] = useState(null)
   const [all, setAll] = useState(false)
@@ -36,8 +36,10 @@ export default function DashboardPage({ onManageAccounts }) {
             <p className="quiet">{prop ? 'Prop' : 'Paper'} account, started at {money(account.startingBalance)}</p>
           </div>
           <div className="overview-actions">
-            <button type="button" className="btn" onClick={onManageAccounts}>Manage accounts</button>
-            <button type="button" className="btn btn-primary" onClick={() => goTo('practice')}>Trade</button>
+            <button type="button" className="btn" onClick={manageAccounts}>Manage accounts</button>
+            {limits?.blown
+              ? <button type="button" className="btn btn-primary" onClick={() => manageAccounts(account.id)}>Reset account</button>
+              : trades.length > 0 && <button type="button" className="btn btn-primary" onClick={() => goTo('practice')}>Trade</button>}
           </div>
         </div>
         {prop ? <AccountRail summary={summary} /> : <p className="big num">{money(balance)}</p>}
@@ -54,26 +56,28 @@ export default function DashboardPage({ onManageAccounts }) {
         )
         : (
           <div className="dash-grid">
-            <section className="block">
-              <div className="block-head"><h2>Balance</h2><b className={`num ${tone(net)}`}>{signedMoney(net)}</b></div>
-              <LinePlot
-                points={points} start={start} label={`Balance after each of ${trades.length} trades, now ${money(balance)}`}
-                lines={prop ? [{ value: limits.floor, label: 'Floor', tone: 'red' }, { value: limits.target, label: 'Target', tone: 'blue' }] : []}
-              />
-            </section>
+            <div className="block curves">
+              <section>
+                <div className="block-head"><h2>Balance</h2><b className={`num ${tone(net)}`}>{signedMoney(net)}</b></div>
+                <LinePlot
+                  points={points} start={start} label={`Balance after each of ${trades.length} trades, now ${money(balance)}`}
+                  lines={prop ? [{ value: limits.floor, label: 'Floor', tone: 'red' }, ...(limits.passed ? [] : [{ value: limits.target, label: 'Target', tone: 'blue' }])] : []}
+                />
+              </section>
+              <section>
+                <div className="block-head"><h2>By day</h2><b className={`num ${tone(todayPnl)}`}>{signedMoney(todayPnl)} today</b></div>
+                <DailyBars days={days} cap={prop && net > 0 ? net * CONSISTENCY : null} onPick={setDay} />
+                {prop && <Consistency summary={summary} />}
+              </section>
+            </div>
             <Stats summary={summary} />
-            <section className="block">
-              <div className="block-head"><h2>By day</h2><b className={`num ${tone(todayPnl)}`}>{signedMoney(todayPnl)} today</b></div>
-              <DailyBars days={days} cap={prop && net > 0 ? net * CONSISTENCY : null} onPick={setDay} />
-              {prop && <Consistency summary={summary} />}
-            </section>
           </div>
         )}
 
       <Calendar key={account.id} summary={summary} onPick={setDay} />
 
       {trades.length > 0 && (
-        <section className="block">
+        <section className="trades">
           <div className="block-head"><h2>Trades</h2>{newest.length > 10 && <button type="button" className="btn btn-small" onClick={() => setAll((a) => !a)}>{all ? 'Show latest 10' : `Show all ${newest.length}`}</button>}</div>
           <TradeTable trades={all ? newest : newest.slice(0, 10)} />
         </section>
@@ -89,33 +93,36 @@ function Status({ summary }) {
   const event = nextEvent(today)
   const next = event && (event.date === today ? `Today: ${event.name} at ${event.time} ET.` : `Next release: ${event.name}, ${formatDateKey(event.date, { weekday: 'short', month: 'short', day: 'numeric' })} at ${event.time} ET.`)
   let text = null
-  if (limits?.blown) text = `This account passed its ${money(account.rules.maxDrawdown)} drawdown limit. Reset it to start again.`
+  if (limits?.blown) text = `This account broke its ${money(account.rules.maxDrawdown)} drawdown limit, which would close a real one. Reset it to start again.`
   else if (limits?.dailyHit) text = `You’ve hit today’s ${money(account.rules.dailyLoss)} loss limit. A new trading day starts at 6 PM ET.`
   else if (limits?.passed) text = `Profit target reached. You could still lose ${money(limits.drawdownLeft)} before hitting the floor.`
   else if (limits) text = `You can lose ${money(limits.dailyLeft)} more today, or ${money(limits.drawdownLeft)} in total. ${money(limits.toTarget)} to go to the target.`
-  return <p className="status num" data-alert={limits?.blown || limits?.dailyHit || undefined}>{text} {next && <span className="quiet">{next}</span>}</p>
+  const alert = limits?.blown || limits?.dailyHit
+  return <p className="status num" data-alert={alert || undefined}>{text} {next && !alert && <span className="quiet">{next}</span>}</p>
 }
 
+/** Three figures decide whether this is working; the rest explain them. */
 function Stats({ summary: s }) {
   const rows = [
-    ['Win rate', percent(s.winRate), `${s.wins} won, ${s.losses} lost${s.breakeven ? `, ${s.breakeven} even` : ''}`],
-    ['Profit factor', s.profitFactor === Infinity ? 'No losses' : s.profitFactor?.toFixed(2) ?? '–', 'Dollars won for each dollar lost'],
-    ['Average result', rMultiple(s.averageR), `${signedMoney(s.expectancy, { cents: false })} a trade`],
     ['Average win', signedMoney(s.averageWin, { cents: false })],
     ['Average loss', signedMoney(s.averageLoss, { cents: false })],
+    ['Average trade', signedMoney(s.expectancy, { cents: false })],
     ['Best day', s.bestDay > 0 ? signedMoney(s.bestDay) : '–'],
     ['Worst day', s.worstDay < 0 ? signedMoney(s.worstDay) : '–'],
-    ['Current run', s.streak ? plural(Math.abs(s.streak), s.streak > 0 ? 'win' : 'loss', s.streak > 0 ? 'wins' : 'losses') : '–'],
     ['Highest balance', money(s.peak)],
-    ['Activity', plural(s.trades.length, 'trade'), `over ${plural(s.tradingDays, 'day')}`],
+    ['Current run', s.streak ? plural(Math.abs(s.streak), s.streak > 0 ? 'win' : 'loss', s.streak > 0 ? 'wins' : 'losses') : '–'],
+    ['Activity', `${plural(s.trades.length, 'trade')}, ${plural(s.tradingDays, 'day')}`],
   ]
   return (
-    <section className="block stats">
-      <div className="block-head"><h2>Record</h2></div>
-      <dl>
-        {rows.map(([label, value, note]) => (
-          <div key={label}><dt>{label}{note && <small className="num">{note}</small>}</dt><dd className="num">{value}</dd></div>
-        ))}
+    <section className="record">
+      <h2>Record</h2>
+      <dl className="record-lead num">
+        <div><dt>Won</dt><dd>{percent(s.winRate)}</dd><dd className="small quiet">{s.wins} won, {s.losses} lost{s.breakeven ? `, ${s.breakeven} even` : ''}</dd></div>
+        <div><dt>For each $1 lost</dt><dd>{s.profitFactor === Infinity ? 'No losses' : money(s.profitFactor, { cents: true })}</dd><dd className="small quiet">won back, also called profit factor</dd></div>
+        <div><dt>Average result</dt><dd>{rMultiple(s.averageR)}</dd><dd className="small quiet">where 1R is what you risked</dd></div>
+      </dl>
+      <dl className="record-rows num">
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
     </section>
   )

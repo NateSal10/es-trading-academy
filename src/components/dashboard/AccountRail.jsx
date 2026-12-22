@@ -29,7 +29,7 @@ export default function AccountRail({ summary }) {
         <span className="rail-cushion" data-low={limits.drawdownLeft < account.rules.maxDrawdown * 0.3} style={{ left: `${at(limits.floor)}%`, width: `${Math.max(0, at(balance) - at(limits.floor))}%` }} />
         <i className="rail-tick" data-kind="floor" style={{ left: `${at(limits.floor)}%` }} />
         {account.startingBalance > limits.floor && <i className="rail-tick" style={{ left: `${at(account.startingBalance)}%` }} />}
-        {peak > balance && <i className="rail-tick" style={{ left: `${at(peak)}%` }} />}
+        {showPeak && <i className="rail-tick" style={{ left: `${at(peak)}%` }} />}
         {targetOn && <i className="rail-tick" data-kind="target" style={{ left: `${at(limits.target)}%` }} />}
         <i className="rail-marker" style={{ left: `${at(balance)}%` }} />
       </div>

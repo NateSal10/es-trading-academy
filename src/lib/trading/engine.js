@@ -7,8 +7,9 @@
 // When a bar can't tell us which came first, the engine assumes the outcome that is worse for the
 // trader. Gaps fill at the bar's open rather than at the order price.
 
-import { pointValue, roundToTick } from '../instruments'
+import { pointValue, roundToTick, tickSize } from '../instruments'
 import { newId } from '../id'
+import { price } from '../format'
 
 const dir = (side) => (side === 'LONG' ? 1 : -1)
 const round = (n) => Math.round(n * 100) / 100
@@ -33,41 +34,60 @@ export function rFor(order, exit) {
   return risk > 0 ? Math.round((((exit - order.entry) * dir(order.side)) / risk) * 100) / 100 : 0
 }
 
-/** First thing wrong with an order, in words the ticket can show, or null when it is good to send. */
-export function validateOrder(order, last) {
-  const { side, type, entry, trigger, sl, tp, contracts, trail } = order
-  const long = side === 'LONG'
-  const d = dir(side)
-  if (last == null || !Number.isFinite(last)) return 'Waiting for a price.'
-  if (!Number.isInteger(contracts) || contracts < 1) return 'Enter a whole number of contracts.'
-  if (type !== 'market' && !(entry > 0)) return 'Enter a price for the order.'
-  if (type === 'stop' && (entry - last) * d <= 0) {
-    return long ? 'A buy stop has to be above the current price.' : 'A sell stop has to be below the current price.'
-  }
-  if (type === 'stop_limit') {
-    if (!(trigger > 0)) return 'Enter a trigger price.'
-    if ((trigger - last) * d <= 0) {
-      return long ? 'The trigger has to be above the current price.' : 'The trigger has to be below the current price.'
-    }
-  }
-  if (!Number.isFinite(sl) || sl <= 0) return 'Enter a stop loss.'
-  if (!Number.isFinite(tp) || tp <= 0) return 'Enter a target.'
-  if ((entry - sl) * d <= 0) return long ? 'The stop loss has to be below your entry.' : 'The stop loss has to be above your entry.'
-  if ((tp - entry) * d <= 0) return long ? 'The target has to be above your entry.' : 'The target has to be below your entry.'
-  if (trail != null && !(trail > 0)) return 'Enter how many points the stop should trail by.'
-  return null
+/**
+ * The price an order should fill at. A limit that is already better than the market fills at the
+ * market, and a stop limit whose limit is past its trigger fills as the trigger trades.
+ */
+export function expectedFill({ type, side, entry, trigger, triggered, status }, last) {
+  if (status === 'open') return entry
+  const better = side === 'LONG' ? Math.min : Math.max
+  if (type === 'market') return last
+  if (type === 'limit' || triggered) return better(entry, last)
+  if (type === 'stop_limit') return better(entry, trigger)
+  return entry
 }
 
-/** Check a new stop or target on a position that is already open. */
+/** First thing wrong with an order, as { field, message }, or null when it is good to send. */
+export function checkOrder(order, last) {
+  const { side, type, entry, trigger, sl, tp, contracts, trail, symbol } = order
+  const long = side === 'LONG'
+  const d = dir(side)
+  const wrong = (field, message) => ({ field, message })
+  if (last == null || !Number.isFinite(last)) return wrong(null, 'Waiting for a price.')
+  if (!Number.isInteger(contracts) || contracts < 1) return wrong('contracts', 'Enter a whole number, 1 or more.')
+  if (type !== 'market' && !(entry > 0)) return wrong('entry', 'Enter a price for the order.')
+  if (type === 'stop' && (entry - last) * d <= 0) {
+    return wrong('entry', long ? 'A buy stop has to be above the current price.' : 'A sell stop has to be below the current price.')
+  }
+  if (type === 'stop_limit' && !order.triggered) {
+    if (!(trigger > 0)) return wrong('trigger', 'Enter a trigger price.')
+    if ((trigger - last) * d <= 0) {
+      return wrong('trigger', long ? 'The trigger has to be above the current price.' : 'The trigger has to be below the current price.')
+    }
+  }
+  if (!Number.isFinite(sl) || sl <= 0) return wrong('stop', 'Enter a stop loss.')
+  if (!Number.isFinite(tp) || tp <= 0) return wrong('target', 'Enter a target.')
+  const fill = expectedFill(order, last)
+  if ((fill - sl) * d <= 0) return wrong('stop', `The stop loss has to be ${long ? 'below' : 'above'} ${price(fill)}, where this would fill.`)
+  if ((tp - fill) * d <= 0) return wrong('target', `The target has to be ${long ? 'above' : 'below'} ${price(fill)}, where this would fill.`)
+  return checkTrail(trail, symbol)
+}
+
+function checkTrail(trail, symbol) {
+  return trail == null || trail >= tickSize(symbol) ? null : { field: 'trail', message: `Trail by at least ${tickSize(symbol)} points.` }
+}
+
+export const validateOrder = (order, last) => checkOrder(order, last)?.message ?? null
+
+/** Check a new stop, target or trail on a position that is already open. */
 export function validateExits(order, patch, last) {
   const d = dir(order.side)
   const long = order.side === 'LONG'
   const { sl, tp } = { ...order, ...patch }
+  if ('trail' in patch) return checkTrail(patch.trail, order.symbol)?.message ?? null
   if (!(sl > 0) || !(tp > 0)) return 'Enter a price.'
-  const reference = order.status === 'open' ? last : order.entry
-  const against = order.status === 'open' ? 'the current price' : 'your entry'
-  if ('sl' in patch && (reference - sl) * d <= 0) return `The stop has to stay ${long ? 'below' : 'above'} ${against}.`
-  if ('tp' in patch && (tp - reference) * d <= 0) return `The target has to stay ${long ? 'above' : 'below'} ${against}.`
+  if ('sl' in patch && (last - sl) * d <= 0) return `The stop has to stay ${long ? 'below' : 'above'} the current price.`
+  if ('tp' in patch && (tp - last) * d <= 0) return `The target has to stay ${long ? 'above' : 'below'} the current price.`
   return null
 }
 
@@ -91,8 +111,13 @@ export function placeOrder(order, last, time) {
       tp: roundToTick(order.tp + shift, order.symbol),
     }, last, time)
   }
-  if (order.type === 'limit' && (order.entry - last) * dir(order.side) >= 0) return open(placed, last, time)
-  return placed
+  return fillIfBetter(placed, last, time)
+}
+
+/** A resting limit fills at once if its price is already as good as the market's. */
+export function fillIfBetter(order, last, time) {
+  const resting = order.type === 'limit' || order.triggered
+  return resting && (order.entry - last) * dir(order.side) >= 0 ? open(order, last, time) : order
 }
 
 /**
@@ -109,6 +134,9 @@ function tryFill(order, bar) {
   const spanOf = (...points) => ({ open: points[0], high: Math.max(...points), low: Math.min(...points), close: bar.close, time: bar.time })
   const extreme = long ? bar.high : bar.low  // furthest the bar went our way
   const adverse = long ? bar.low : bar.high  // furthest it went against us
+  // The bar also traded through the stop, and didn't simply open beyond it: that may have been after
+  // the fill, so assume it was.
+  const dipped = beyond(order.sl, adverse) && !beyond(order.sl, bar.open) ? [adverse] : []
 
   const limitFill = (o) => {
     if (beyond(o.entry, bar.open)) return { order: open(o, bar.open, bar.time), rest: { ...bar } }
@@ -121,7 +149,7 @@ function tryFill(order, bar) {
 
   if (order.type === 'stop') {
     if (beyond(bar.open, order.entry)) return { order: open(order, bar.open, bar.time), rest: { ...bar } }
-    if (reached(order.entry)) return { order: open(order, order.entry, bar.time), rest: spanOf(order.entry, extreme, bar.close) }
+    if (reached(order.entry)) return { order: open(order, order.entry, bar.time), rest: spanOf(order.entry, extreme, ...dipped, bar.close) }
     return { order }
   }
 
@@ -133,11 +161,11 @@ function tryFill(order, bar) {
   if (gapped) return limitFill(triggered)
   if (beyond(order.entry, order.trigger)) {
     // The limit is at or through the trigger, so it is marketable the moment the trigger trades.
-    return { order: open(triggered, order.trigger, bar.time), rest: spanOf(order.trigger, extreme, bar.close) }
+    return { order: open(triggered, order.trigger, bar.time), rest: spanOf(order.trigger, extreme, ...dipped, bar.close) }
   }
   // The limit sits back behind the trigger. We only know price returned to it if the bar closed there.
   if (beyond(order.entry, bar.close)) {
-    return { order: open(triggered, order.entry, bar.time), rest: spanOf(order.entry, bar.close) }
+    return { order: open(triggered, order.entry, bar.time), rest: spanOf(order.entry, ...dipped, bar.close) }
   }
   return { order: triggered }
 }
@@ -167,7 +195,7 @@ function trailStop(order, bar) {
 export function closeTrade(order, exit, reason, time) {
   const at = roundToTick(exit, order.symbol)
   return {
-    id: newId(),
+    id: order.id ?? newId(), // the order's own, so two open tabs can't record it twice
     symbol: order.symbol,
     side: order.side,
     type: order.type,

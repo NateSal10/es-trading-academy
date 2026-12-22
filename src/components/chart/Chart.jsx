@@ -39,11 +39,12 @@ function sync(series, previous, next) {
  *   lines                   [{ id, price, label, tone, draggable }] horizontal order lines
  *   onLineDrag(id, price)   while dragging; onLineDrop(id, price) when let go
  *   markers, focus          backtest entries and exits, and a time range to show
+ *   tick                    smallest price move, for the crosshair
  *   drawings, tool, magnet, onDraw, onDrawingChange, onDrawingRemove
  */
 export default function Chart({
   candles, seconds, viewKey, studies = [], zones, lines = [], onLineDrag, onLineDrop, markers, focus,
-  drawings, tool, magnet, onDraw, onDrawingChange, onDrawingRemove, label = 'Price chart', overlay,
+  drawings, tool, magnet, onDraw, onDrawingChange, onDrawingRemove, label = 'Price chart', overlay, tick = 0.25,
 }) {
   const theme = useTheme()
   const [api, setApi] = useState(null)
@@ -60,10 +61,10 @@ export default function Chart({
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: 'transparent' }, fontFamily: "'Archivo Variable', sans-serif", fontSize: 12, attributionLogo: false, panes: { enableResize: true } },
       crosshair: { mode: CrosshairMode.Normal },
-      timeScale: { rightOffset: 6, minBarSpacing: 0.6 },
-      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.14 } },
+      timeScale: { rightOffset: 6, minBarSpacing: 0.6, allowBoldLabels: false },
+      rightPriceScale: { scaleMargins: { top: 0.1, bottom: 0.14 } },
     })
-    const series = chart.addSeries(CandlestickSeries, { borderVisible: true, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } })
+    const series = chart.addSeries(CandlestickSeries, { borderVisible: true })
     const zoneLayer = new Layer(paintZones, 'bottom')
     const drawingLayer = new Layer(paintDrawings, 'top')
     series.attachPrimitive(zoneLayer)
@@ -112,10 +113,14 @@ export default function Chart({
         timeFormatter: (time) => new Date(time * 1000).toLocaleString('en-US', {
           ...zone, weekday: 'short', month: 'short', day: 'numeric', ...(intraday && { hour: 'numeric', minute: '2-digit' }),
         }),
-        priceFormatter: (p) => formatPrice(p),
       },
     })
   }, [api, seconds])
+
+  useEffect(() => {
+    // Only show prices that can trade: the crosshair can sit between two.
+    api?.series.applyOptions({ priceFormat: { type: 'custom', minMove: tick, formatter: (p) => formatPrice(Math.round(p / tick) * tick) } })
+  }, [api, tick])
 
   // ── Bars ─────────────────────────────────────────────────────────────────
   const bars = useMemo(() => candles.map((c) => ({ time: wall(c.time), open: c.open, high: c.high, low: c.low, close: c.close })), [candles])
@@ -151,8 +156,8 @@ export default function Chart({
           s = api.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: 'volume', priceFormat: { type: 'volume' } })
           api.chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.88, bottom: 0 }, visible: false })
         } else if (study.kind === 'rsi') {
-          s = api.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, lineWidth: 2, priceFormat: { type: 'custom', formatter: (v) => v.toFixed(0), minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1)
-          for (const level of [30, 70]) s.createPriceLine({ price: level, color: c.ruleStrong, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' })
+          s = api.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, priceFormat: { type: 'custom', formatter: (v) => (v === 30 || v === 70 ? String(v) : ''), minMove: 1 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) }, 1)
+          for (const level of [30, 70]) s.createPriceLine({ price: level, color: c.ruleStrong, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, axisLabelColor: c.ruleStrong, axisLabelTextColor: c.surface, title: '' })
           api.chart.panes()[1]?.setStretchFactor(0.24)
           api.chart.panes()[0].setStretchFactor(1)
         } else s = api.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 })
@@ -217,6 +222,27 @@ export default function Chart({
       else api.priceLines.set(l.id, api.series.createPriceLine(options))
     }
   }, [api, lines, theme])
+
+  // Keep the order's lines in view, unless one is so far off that the candles would be squashed.
+  // Hold still during a drag, or the scale would slide away from under the pointer.
+  const dragging = dragLabel != null
+  useEffect(() => {
+    if (!api || dragging) return
+    const prices = lines.map((l) => l.price).filter(Number.isFinite)
+    api.series.applyOptions({
+      autoscaleInfoProvider: (original) => {
+        const info = original()
+        if (!info?.priceRange) return info
+        let { minValue, maxValue } = info.priceRange
+        const most = (maxValue - minValue) * 2.5
+        for (const p of prices) {
+          const [low, high] = [Math.min(minValue, p), Math.max(maxValue, p)]
+          if (high - low <= most) [minValue, maxValue] = [low, high]
+        }
+        return { ...info, priceRange: { minValue, maxValue } }
+      },
+    })
+  }, [api, lines, dragging])
 
   // ── Pointer ──────────────────────────────────────────────────────────────
   // Listeners sit on the container in the capture phase, ahead of the chart's own panning.

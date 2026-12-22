@@ -1,16 +1,15 @@
 import { ChevronDown, Menu } from 'lucide-react'
-import { TABS, goTo, useNow } from '../lib/hooks'
+import { TABS, goTo, setShortcuts, useNow, useShortcutsOn } from '../lib/hooks'
 import { marketStatus } from '../lib/market'
 import { duration, money, signedMoney } from '../lib/format'
 import { shortSymbol } from '../lib/instruments'
 import { setTheme, useThemeChoice } from '../lib/theme'
-import { profit } from '../lib/trading/engine'
-import { useFeed } from '../lib/feed/feed'
 import { useBalances } from './accounts/useSummary'
+import { useOpenProfit } from './practice/useOpenProfit'
 import useStore from '../store'
 import useDesk from '../store/desk'
 import Popover from './ui/Popover'
-import { Segmented } from './ui/fields'
+import { Check, Segmented } from './ui/fields'
 import { Mark } from './ui/Icon'
 
 function Market() {
@@ -26,15 +25,13 @@ function Market() {
 /** Keeps an open trade in view while you are on another tab. */
 function PositionChip() {
   const order = useDesk((s) => s.order)
-  const replayPrice = useDesk((s) => s.replay?.candles[s.replay.index - 1]?.close)
-  const live = useFeed(order?.mode === 'live' ? order.symbol : null, '1m')
+  const open = useOpenProfit()
   if (!order) return null
-  const last = order.mode === 'live' ? live.candles.at(-1)?.close : replayPrice
   const side = order.side === 'LONG' ? 'Long' : 'Short'
   return (
     <button type="button" className="position-chip num" data-side={order.side} onClick={() => goTo('practice')}>
       {order.status === 'open'
-        ? <>{side} {order.contracts} {shortSymbol(order.symbol)} <span>{last == null ? '' : signedMoney(profit(order, last))}</span></>
+        ? <>{side} {order.contracts} {shortSymbol(order.symbol)} <span>{open == null ? '' : signedMoney(open)}</span></>
         : <>{order.side === 'LONG' ? 'Buy' : 'Sell'} order waiting</>}
     </button>
   )
@@ -78,6 +75,7 @@ const SAVE_TEXT = {
 export default function Header({ tab, email, onSignOut, onManageAccounts }) {
   const theme = useThemeChoice()
   const saveState = useStore((s) => s.saveState)
+  const shortcuts = useShortcutsOn()
   return (
     <header className="header">
       <div className="brand"><Mark /><span>TradeForge</span></div>
@@ -97,6 +95,8 @@ export default function Header({ tab, email, onSignOut, onManageAccounts }) {
                 label="Appearance" value={theme} onChange={setTheme}
                 options={[{ value: 'system', label: 'Auto' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
               />
+              <div className="menu-divider" />
+              <div className="menu-check"><Check label="Single-key shortcuts" checked={shortcuts} onChange={setShortcuts} hint="B to buy, S to sell. In a replay, Space plays and the arrow keys step." /></div>
               <div className="menu-divider" />
               <button type="button" className="menu-item" onClick={() => { close(); window.dispatchEvent(new Event('open-palette')) }}>Search and commands</button>
               <button type="button" className="menu-item" onClick={onSignOut}>Sign out</button>

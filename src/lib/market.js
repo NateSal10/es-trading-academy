@@ -1,31 +1,42 @@
+import { EXCHANGE_HOLIDAYS } from '../data/exchangeHolidays'
 import { addDays, etParts, etToUnix, weekdayOf } from './time'
 
-// Regular CME equity-index hours. Exchange holidays are not modelled.
+// Regular CME equity-index hours.
 const OPEN = 9 * 60 + 30
 const CLOSE = 16 * 60
 const HALT = 17 * 60
 const REOPEN = 18 * 60
 
+/** Minute of the day trading stops, if it trades at all. */
+const closeOn = (date) => ([0, 6].includes(weekdayOf(date)) ? 0 : EXCHANGE_HOLIDAYS[date] ?? HALT)
+
 /** What the futures market is doing at `ts`, and when that next changes. */
 export function marketStatus(ts) {
   const { date, minutes, weekday } = etParts(ts)
-  const at = (day, m) => etToUnix(day, m)
-  const until = (phase, label, next, nextLabel) =>
-    ({ phase, label, nextLabel, minutesLeft: Math.max(0, (next - ts) / 60) })
+  const until = (phase, label, [day, m], nextLabel) =>
+    ({ phase, label, nextLabel, minutesLeft: Math.max(0, (etToUnix(day, m) - ts) / 60) })
+  const holiday = date in EXCHANGE_HOLIDAYS
 
-  if (weekday === 6) return until('closed', 'Closed for the weekend', at(addDays(date, 1), REOPEN), 'opens')
-  if (weekday === 0) {
-    return minutes < REOPEN
-      ? until('closed', 'Closed for the weekend', at(date, REOPEN), 'opens')
-      : until('overnight', 'Overnight session', at(addDays(date, 1), OPEN), 'New York opens')
+  // Each session opens the evening before.
+  if (minutes >= REOPEN && closeOn(addDays(date, 1))) {
+    const next = addDays(date, 1)
+    return closeOn(next) <= 13 * 60
+      ? until('overnight', 'Holiday hours', [next, closeOn(next)], 'halts')
+      : until('overnight', 'Overnight session', [next, OPEN], 'New York opens')
   }
-  if (minutes < OPEN) return until('overnight', 'Overnight session', at(date, OPEN), 'New York opens')
-  if (minutes < CLOSE) return until('regular', 'New York session', at(date, CLOSE), 'closes')
-  if (minutes < HALT) return until('overnight', 'After hours', at(date, HALT), 'halts')
-  if (weekday === 5) return until('closed', 'Closed for the weekend', at(addDays(date, 2), REOPEN), 'opens')
-  if (minutes < REOPEN) return until('closed', 'Daily break', at(date, REOPEN), 'opens')
-  const nextOpen = addDays(date, 1)
-  return until('overnight', 'Overnight session', at(nextOpen, OPEN), 'New York opens')
+  const close = closeOn(date)
+  if (minutes < close) {
+    if (close <= 13 * 60) return until('overnight', 'Holiday hours', [date, close], 'halts') // the stock market is shut
+    if (minutes < OPEN) return until('overnight', 'Overnight session', [date, OPEN], 'New York opens')
+    if (minutes < Math.min(CLOSE, close)) return until('regular', 'New York session', [date, Math.min(CLOSE, close)], 'closes')
+    return until('overnight', 'After hours', [date, close], 'halts')
+  }
+
+  let evening = minutes < REOPEN ? date : addDays(date, 1)
+  while (!closeOn(addDays(evening, 1))) evening = addDays(evening, 1)
+  const label = holiday || (weekday > 0 && weekday < 5 && evening !== date) ? 'Closed for the holiday'
+    : evening === date && weekday !== 0 ? 'Daily break' : 'Closed for the weekend'
+  return until('closed', label, [evening, REOPEN], 'opens')
 }
 
 export const isOpen = (ts) => marketStatus(ts).phase !== 'closed'

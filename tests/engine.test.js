@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  advance, advanceAll, barsSince, closeTrade, cursorAt, placeOrder, validateExits, validateOrder,
+  advance, advanceAll, barsSince, closeTrade, checkOrder, cursorAt, expectedFill, placeOrder, validateExits, validateOrder,
 } from '../src/lib/trading/engine'
 
 const bar = (open, high, low, close, time = 100) => ({ time, open, high, low, close })
@@ -17,6 +17,17 @@ describe('market orders', () => {
     const o = place({ type: 'market', entry: 5000 }, 5001.25)
     expect(o).toMatchObject({ status: 'open', entry: 5001.25, sl: 4991.25, tp: 5021.25, filledAt: 50 })
   })
+})
+
+describe('where an order should fill', () => {
+  it.each([
+    [{ type: 'limit', entry: 5015 }, 5000],
+    [{ type: 'limit', entry: 4990 }, 4990],
+    [{ type: 'limit', side: 'SHORT', entry: 4980 }, 5000],
+    [{ type: 'stop', entry: 5010 }, 5010],
+    [{ type: 'stop_limit', trigger: 5005, entry: 5020 }, 5005],
+    [{ type: 'stop_limit', trigger: 5005, entry: 5002 }, 5002],
+  ])('%o', (patch, price) => expect(expectedFill(make(patch), 5000)).toBe(price))
 })
 
 describe('exits', () => {
@@ -105,9 +116,11 @@ describe('stop orders', () => {
     expect(advance(o, bar(5000, 5006, 4999, 5005)).order).toMatchObject({ status: 'open', entry: 5005 })
     expect(advance(o, bar(5008, 5010, 5007, 5009)).order.entry).toBe(5008)
   })
-  it('ignore a low that may have come before the breakout', () => {
+  it('assume the worse order of events when one bar covers the entry and the stop', () => {
     const o = place({ type: 'stop', entry: 5005, sl: 4995, tp: 5025 })
-    expect(advance(o, bar(5000, 5006, 4994, 5005.5)).trade).toBeNull()
+    expect(advance(o, bar(5000, 5030, 4980, 5001)).trade).toMatchObject({ reason: 'stop', pnl: -500 })
+    // Here the low is simply where the bar opened, before the breakout.
+    expect(advance(o, bar(4994, 5010, 4993, 5008))).toMatchObject({ trade: null, order: { status: 'open', entry: 5005 } })
     expect(advance(o, bar(5000, 5006, 4990, 4994)).trade.reason).toBe('stop')
   })
   it('work the same way for shorts', () => {
@@ -179,16 +192,19 @@ describe('live bars', () => {
 
 describe('validation', () => {
   it.each([
-    [{ sl: 5001 }, /below your entry/],
-    [{ tp: 4999 }, /above your entry/],
-    [{ side: 'SHORT', sl: 4999, tp: 4980 }, /above your entry/],
+    [{ sl: 5001 }, /below 5,000.00/],
+    [{ tp: 4999 }, /above 5,000.00/],
+    [{ side: 'SHORT', sl: 4999, tp: 4980 }, /above 5,000.00/],
     [{ type: 'stop', entry: 4990, sl: 4980, tp: 5010 }, /buy stop has to be above/],
     [{ type: 'stop_limit', trigger: 4990 }, /trigger has to be above/],
-    [{ contracts: 0 }, /contracts/],
-    [{ contracts: 1.5 }, /contracts/],
-    [{ trail: NaN }, /trail/],
+    [{ contracts: 0 }, /whole number/],
+    [{ contracts: 1.5 }, /whole number/],
+    [{ trail: NaN }, /Trail by/],
+    [{ trail: 0.1 }, /at least 0.25/],
+    [{ entry: 5015, sl: 5005, tp: 5035 }, /below 5,000.00/],
     [{ sl: NaN }, /stop loss/],
   ])('%o', (patch, message) => expect(validateOrder(make(patch), 5000)).toMatch(message))
+  it('names the field at fault', () => expect(checkOrder(make({ contracts: 0 }), 5000).field).toBe('contracts'))
   it('accepts a good order', () => expect(validateOrder(make({ entry: 4995, sl: 4985, tp: 5015 }), 5000)).toBeNull())
   it('lets an open stop lock in profit but not cross the market', () => {
     const o = place({ type: 'market' })

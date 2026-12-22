@@ -28,7 +28,7 @@ function Panel({ symbol, close }) {
   const { addToWatchlist, removeFromWatchlist } = useStore.getState()
 
   const pick = (next) => { if (useDesk.getState().setSymbol(next)) close() }
-  const suggestions = SUGGESTED.filter((s) => !watchlist.includes(s)).slice(0, 5)
+  const suggestions = SUGGESTED.filter((s) => !watchlist.includes(s)).slice(0, 4)
 
   return (
     <>

@@ -1,6 +1,7 @@
 // What a backtest rule can be: its defaults, how it reads in a sentence, and what makes it invalid.
 
 import { newId } from '../id'
+import { roundToTick, tickSize } from '../instruments'
 
 export const toMinutes = (hhmm) => {
   const [h, m] = (hhmm || '').split(':').map(Number)
@@ -108,6 +109,13 @@ export function rulesForSide(rules, side) {
   return rules.conditions.map((c) => CONDITIONS[c.type].mirror?.(c) ?? c)
 }
 
+/** Break and retest sets its own stop and target, so if nothing else can enter, the shared ones go unused. */
+export const ownExits = (rules) => rules.conditions.length > 0 && rules.conditions.every((c) => c.type === 'break_retest')
+
+/** Whole ticks, and at least one: a stop of half a tick would sit on the entry itself. */
+export const tidyPoints = (points, symbol) => (points > 0 ? Math.max(tickSize(symbol), roundToTick(points, symbol)) : points)
+const badPoints = (points, symbol) => !(points >= tickSize(symbol) && points <= 5000)
+
 /** Problems that stop a run: { conditions: { [id]: message }, form: message | null }. */
 export function checkRules(rules, seconds) {
   const conditions = {}
@@ -119,7 +127,11 @@ export function checkRules(rules, seconds) {
   if (!rules.conditions.length) form = 'Add at least one rule.'
   else if (rules.direction === 'BOTH' && !rules.conditions.some(isDirectional)) {
     form = 'These rules don’t say which way to trade. Choose long or short, or add a rule with a direction.'
-  } else if (!(rules.stop > 0) || !(rules.target > 0)) form = 'Enter a stop and a target above zero.'
+  } else if (rules.conditions.some((c, i) => i > 0 && c.type === 'break_retest' && c.join === 'AND' && rules.conditions.slice(0, i).some((x) => x.type === 'break_retest'))) {
+    form = 'Two break and retest rules can’t both be waiting at once. Join them with “or”.'
+  } else if (!ownExits(rules) && (badPoints(rules.stop, rules.symbol) || badPoints(rules.target, rules.symbol))) {
+    form = `Enter a stop and a target from ${tickSize(rules.symbol)} to 5,000 points.`
+  }
   else if (!whole(rules.contracts, 1, 100)) form = 'Enter 1 to 100 contracts.'
   else if (!(rules.commission >= 0)) form = 'Enter commission as zero or more.'
   else if (!(rules.startingBalance >= 100)) form = 'Enter a starting balance of at least $100.'

@@ -33,7 +33,19 @@ describe('market status', () => {
     ['2026-12-19T15:00:00Z', 'closed', 'Closed for the weekend'],
     ['2026-12-20T22:59:00Z', 'closed', 'Closed for the weekend'],
     ['2026-12-20T23:01:00Z', 'overnight', 'Overnight session'],
+    ['2026-12-24T17:00:00Z', 'regular', 'New York session'],
+    ['2026-12-24T18:20:00Z', 'closed', 'Closed for the holiday'],
+    ['2026-12-25T15:00:00Z', 'closed', 'Closed for the holiday'],
+    ['2026-12-26T15:00:00Z', 'closed', 'Closed for the weekend'],
+    ['2027-01-18T15:00:00Z', 'overnight', 'Holiday hours'],
+    ['2027-01-18T19:00:00Z', 'closed', 'Closed for the holiday'],
+    ['2027-01-18T23:30:00Z', 'overnight', 'Overnight session'],
+    ['2027-03-25T22:30:00Z', 'closed', 'Closed for the holiday'],
   ])('%s', (iso, phase, label) => expect(marketStatus(at(iso))).toMatchObject({ phase, label }))
+  it('counts to the next open across a holiday weekend', () => {
+    expect(marketStatus(at('2026-12-24T18:15:00Z')).minutesLeft).toBe((3 * 24 + 4) * 60 + 45) // Sunday at 6 PM
+    expect(marketStatus(at('2027-01-18T18:00:00Z')).minutesLeft).toBe(300)
+  })
   it('counts down', () => expect(marketStatus(at('2026-12-22T20:30:00Z')).minutesLeft).toBe(30))
 })
 

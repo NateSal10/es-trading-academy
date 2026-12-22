@@ -151,13 +151,13 @@ export const test = base.extend({
     await use(page)
   },
   desk: async ({ page, market, db, errors }, use) => {
-    await page.route('**/api/yahoo/**', async (route) => {
+    await page.context().route('**/api/yahoo/**', async (route) => {
       market.requests.push(route.request().url())
       if (market.mode === 'down') return route.abort()
       if (market.mode === 'missing') return route.fulfill({ status: 404, json: { chart: { result: null, error: { code: 'Not Found' } } } })
       return route.fulfill({ json: market.respond(new URL(route.request().url())) })
     })
-    await page.route('https://e2e.supabase.co/rest/v1/**', async (route) => {
+    await page.context().route('https://e2e.supabase.co/rest/v1/**', async (route) => {
       const request = route.request()
       const table = new URL(request.url()).pathname.split('/').pop()
       if (db.failing) return route.fulfill({ status: 500, json: { message: 'down' } })
@@ -167,7 +167,7 @@ export const test = base.extend({
       db.writes.push({ table, row })
       return route.fulfill({ status: 201, body: '' })
     })
-    await page.route('https://e2e.supabase.co/auth/v1/**', async (route) => {
+    await page.context().route('https://e2e.supabase.co/auth/v1/**', async (route) => {
       const path = new URL(route.request().url()).pathname.split('/auth/v1/')[1]
       const reply = db.auth[path] ?? (path === 'logout' ? { status: 204, body: '' } : { json: USER })
       return route.fulfill(typeof reply === 'function' ? reply(route.request()) : reply)

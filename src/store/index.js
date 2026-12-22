@@ -1,13 +1,15 @@
 // Accounts, trades and chart settings. Kept in memory, saved to localStorage straight away, and
-// copied to Supabase shortly after. Order handling lives in ./desk.
+// copied to Supabase shortly after (see ./merge for how). Order handling lives in ./desk.
 
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import { defaultAccounts, isDefaultAccount, makeAccount } from '../lib/trading/account'
+import { defaultAccounts, isDefaultAccount, makeAccount, propRules } from '../lib/trading/account'
 import { FUTURES_SYMBOLS } from '../lib/instruments'
 import { newId } from '../lib/id'
+import { safeStorage } from '../lib/storage'
 import { fetchRemote, pushRemote } from './sync'
-import { migratePersisted } from './migrate'
+import { adopt, clearSent, hasPending, LISTS, mergeRemote, note, noPending, SETTINGS } from './merge'
+import { cleanAccounts, cleanDrawings, cleanTrades, migratePersisted } from './migrate'
 
 const DEFAULT_INDICATORS = { vwap: true, ema9: false, ema21: true, ema50: false, rsi: false, volume: true }
 const DEFAULT_LAYERS = { fvg: false, ob: false, liq: false }
@@ -30,201 +32,306 @@ const freshData = () => ({
 /** Fill gaps in saved data so a missing or malformed field can't break a screen. */
 function complete(data) {
   const base = freshData()
-  const next = { ...base, ...data }
-  next.accounts = Array.isArray(data?.accounts) && data.accounts.length ? data.accounts : base.accounts
-  for (const fallback of base.accounts) {
-    if (!next.accounts.some((a) => a.id === fallback.id)) next.accounts = [...next.accounts, fallback]
+  const accounts = cleanAccounts(data?.accounts)
+  const next = {
+    accounts: [...accounts, ...base.accounts.filter((a) => !accounts.some((b) => b.id === a.id))],
+    activeAccountId: data?.activeAccountId,
+    trades: cleanTrades(data?.trades),
+    drawings: cleanDrawings(data?.drawings),
+    indicators: { ...DEFAULT_INDICATORS, ...data?.indicators },
+    layers: { ...DEFAULT_LAYERS, ...data?.layers },
+    sessions: { ...DEFAULT_SESSIONS, ...data?.sessions },
+    magnet: !!data?.magnet,
+    openingBox: !!data?.openingBox,
+    watchlist: Array.isArray(data?.watchlist) ? data.watchlist.filter((s) => typeof s === 'string') : base.watchlist,
+    rules: data?.rules ?? null,
   }
-  next.trades = Array.isArray(data?.trades) ? data.trades : []
-  next.drawings = Array.isArray(data?.drawings) ? data.drawings : []
-  next.watchlist = Array.isArray(data?.watchlist) ? data.watchlist : base.watchlist
-  next.indicators = { ...DEFAULT_INDICATORS, ...data?.indicators }
-  next.layers = { ...DEFAULT_LAYERS, ...data?.layers }
-  next.sessions = { ...DEFAULT_SESSIONS, ...data?.sessions }
   if (!next.accounts.some((a) => a.id === next.activeAccountId)) next.activeAccountId = 'default-prop'
   return next
 }
 
 const dataOf = (s) => Object.fromEntries(Object.keys(freshData()).map((key) => [key, s[key]]))
 
-/** Unsaved local changes meet newer remote data: keep ours, and add trades made elsewhere. */
-export function mergeUnsaved(local, remote, dirty) {
-  const base = dirty.settings ? { ...remote, ...local } : { ...local, ...remote }
-  if (!dirty.ledger) return { ...base, trades: remote.trades ?? [] }
-  const ours = new Set(local.trades.map((t) => t.id))
-  const accounts = new Map(base.accounts.map((a) => [a.id, a]))
-  const elsewhere = (remote.trades ?? []).filter((t) => {
-    const account = accounts.get(t.accountId)
-    return !ours.has(t.id) && account && !(account.resetAt && t.date <= account.resetAt)
-  })
-  return { ...base, trades: [...elsewhere, ...local.trades] }
-}
+/** Everything on this device, as pending, for data the cloud has never seen. */
+const everything = (data) => note(noPending(), {
+  settings: SETTINGS, ...Object.fromEntries(LISTS.map((kind) => [kind, data[kind].map((item) => item.id)])),
+})
 
+// Work that couldn't be saved before someone else signed in waits here for its owner.
+const parkingSpot = (userId) => `tradeforge-unsaved-${userId}`
+
+// Settings that say what this screen is showing. Another device changing its own shouldn't move them.
+const VIEW = SETTINGS.filter((key) => key !== 'watchlist')
+
+const STORE_KEY = 'es-academy-v2'
+const RETRY = 15000
 let timer = null
-let running = false
-let hydration = 0
+let running = null // the save in progress
+let again = false
+let checkedAt = 0
+
+/** Only one tab at a time may read, merge and write. */
+const alone = (work) => (globalThis.navigator?.locks ? navigator.locks.request('tradeforge-save', work) : work())
 
 const useStore = create(
   persist(
     (set, get) => {
-      /** Change some data and queue it to be saved. */
-      const change = (kinds, update) => {
-        set((s) => {
-          const patch = typeof update === 'function' ? update(s) : update
-          if (!patch) return s
-          const dirty = { ...s.dirty }
-          for (const kind of kinds) dirty[kind] = (dirty[kind] || 0) + 1
-          return { ...patch, dirty }
-        })
-        schedule(kinds.includes('ledger') ? 0 : 1000)
+      /**
+       * Change some data and queue it to be saved. `touched` names the settings and records involved,
+       * or is a function of the state that does.
+       */
+      const change = (touched, update) => {
+        const s = get()
+        const patch = typeof update === 'function' ? update(s) : update
+        if (!patch) return
+        const records = typeof touched === 'function' ? touched(s) : touched
+        set({ ...patch, pending: note(s.pending, records) })
+        schedule(records.trades || records.accounts ? 0 : 1000)
       }
 
       const schedule = (ms) => {
         clearTimeout(timer)
-        timer = setTimeout(() => get().flush(), ms)
+        timer = setTimeout(() => get().sync(), ms)
+      }
+
+      /** One round: read the cloud, lay our changes over it, and write back what differs. */
+      const round = async () => {
+        const { user } = get()
+        if (!user) return
+        const { data: remote, old, error } = await fetchRemote(user, get().legacy)
+        const s = get()
+        if (s.user !== user) return
+        if (error) {
+          console.error('Loading saved data failed', error)
+          set(s.ready ? { saveState: hasPending(s.pending) ? 'error' : s.saveState } : { loadError: true })
+          schedule(RETRY)
+          return
+        }
+        checkedAt = Date.now()
+
+        let merged
+        if (!remote) {
+          // New to the cloud: whatever is on this device becomes the first save.
+          const data = dataOf(s)
+          merged = { data, pending: everything(data) }
+        } else {
+          let { pending } = s
+          let local = dataOf(s)
+          if (s.legacy && s.owner === null) {
+            // First sign-in since an upgrade. The account list never left this device, so keep any
+            // account the cloud doesn't know by name, along with its trades.
+            const named = (id) => remote.accounts.some((a) => a.id === id && !a.recovered)
+            const accounts = old ? remote.accounts : s.accounts.filter((a) => !named(a.id))
+            local = old ? { ...local, ...remote } : local
+            const ids = new Set(accounts.map((a) => a.id))
+            const trades = s.trades.filter((t) => ids.has(t.accountId) && !remote.trades.some((r) => r.id === t.id))
+            pending = note(pending, { accounts: [...ids], trades: old ? [] : trades.map((t) => t.id), settings: old ? ['watchlist', 'activeAccountId'] : [] })
+          }
+          merged = mergeRemote(local, remote, pending)
+        }
+
+        const next = complete(merged.data)
+        set({
+          ...next, ...(s.ready && Object.fromEntries(VIEW.map((key) => [key, s[key]]))),
+          ...(!next.accounts.some((a) => a.id === s.activeAccountId) && { activeAccountId: next.activeAccountId }),
+          owner: user, ready: true, legacy: null, loadError: false, pending: merged.pending,
+          saveState: hasPending(merged.pending) ? 'saving' : 'saved',
+        })
+        const sent = merged.pending
+        if (!hasPending(sent)) return
+
+        const touched = (kind) => Object.keys(sent[kind]).length > 0
+        const ok = await pushRemote(user, next, {
+          settings: touched('settings') || touched('accounts') || touched('drawings'),
+          ledger: touched('trades') || touched('accounts'),
+        })
+        const after = get()
+        if (after.owner !== user) return
+        if (!ok) {
+          set({ saveState: 'error' })
+          schedule(RETRY)
+          return
+        }
+        const pending = clearSent(after.pending, sent)
+        set({ pending, saveState: hasPending(pending) ? 'saving' : 'saved' })
+        // Anything that changed while we were saving still needs another go.
+        if (hasPending(pending)) again = true
       }
 
       return {
         ...freshData(),
 
         // ── Saving ────────────────────────────────────────────────────────
-        owner: null,       // whose data this is
-        ready: false,      // remote data has been read, so it is safe to write
-        dirty: {},         // counts of changes not yet saved, by kind
+        user: null,        // who is signed in
+        owner: null,       // whose data this is; null before anyone has signed in on this device
+        ready: false,      // the cloud's copy has been read, so it is safe to write
+        pending: noPending(),
+        legacy: null,      // leftovers from an earlier version, until they have been saved
         saveState: 'idle', // 'idle' | 'saving' | 'saved' | 'error'
         loadError: false,
 
-        hydrate: async (userId) => {
-          const run = ++hydration
-          const known = get().owner === userId
-          if (get().owner && !known) set({ ...freshData(), dirty: {} })
-          set({ ready: false, loadError: false })
-
-          const { data, error } = await fetchRemote(userId)
-          if (run !== hydration) return
-          if (error) {
-            console.error('Loading saved data failed', error)
-            set({ loadError: true })
-            return
+        /** Someone signed in: bring their data together from this device and the cloud. */
+        hydrate: (userId) => {
+          const { owner, pending } = get()
+          if (owner && owner !== userId) {
+            if (hasPending(pending)) safeStorage.setItem(parkingSpot(owner), JSON.stringify({ ...dataOf(get()), pending }))
+            set({ ...freshData(), owner: null, legacy: null, pending: noPending() })
           }
-          const s = get()
-          const unsaved = known && (s.dirty.settings || s.dirty.ledger)
-          let next
-          let dirty = {}
-          if (data && unsaved) {
-            next = mergeUnsaved(dataOf(s), data, s.dirty)
-            dirty = s.dirty
-          } else if (data) {
-            next = data
-          } else {
-            // New to the server: whatever is on this device becomes the first save.
-            next = dataOf(s)
-            dirty = { settings: 1, ledger: 1 }
+          if (owner !== userId) {
+            const parked = safeStorage.getItem(parkingSpot(userId))
+            if (parked) {
+              try {
+                const { pending: unsaved, ...data } = JSON.parse(parked)
+                set({ ...complete(data), owner: userId, legacy: null, pending: { ...noPending(), ...unsaved } })
+              } catch { /* unreadable, so there is nothing to bring back */ }
+              safeStorage.removeItem(parkingSpot(userId))
+            }
           }
-          set({ ...complete(next), owner: userId, ready: true, dirty, saveState: dirty.settings || dirty.ledger ? 'idle' : 'saved' })
-          get().flush()
+          set({ user: userId, ready: false, loadError: false, saveState: 'idle' })
+          return get().sync()
         },
 
-        flush: async () => {
+        /** Bring this device and the cloud up to date with each other. Resolves when done. */
+        sync: () => {
           clearTimeout(timer)
-          const { owner, ready, dirty } = get()
-          const kinds = Object.keys(dirty).filter((k) => dirty[k])
-          if (!ready || !owner || !kinds.length || running) return
-          running = true
-          set({ saveState: 'saving' })
-          const ok = await pushRemote(owner, get(), kinds)
-          running = false
-          if (get().owner !== owner) return
-          if (!ok) {
-            set({ saveState: 'error' })
-            schedule(15000)
-            return
-          }
-          set((s) => {
-            // Anything that changed while we were saving still needs another go.
-            const left = Object.fromEntries(Object.entries(s.dirty).filter(([k, n]) => n !== dirty[k]))
-            return { dirty: left, saveState: Object.keys(left).length ? 'saving' : 'saved' }
-          })
-          if (Object.keys(get().dirty).length) schedule(0)
+          again = true
+          running ??= (async () => {
+            try {
+              while (again) {
+                again = false
+                await alone(round)
+              }
+            } finally {
+              running = null
+            }
+          })()
+          return running
+        },
+
+        /** Try to save before signing out. Resolves to false if something is still unsaved. */
+        finishSaving: async (ms = 4000) => {
+          if (!hasPending(get().pending)) return true
+          await Promise.race([get().sync(), new Promise((done) => { setTimeout(done, ms) })])
+          return !hasPending(get().pending)
         },
 
         /** Signed out: forget this user, unless there is work here that hasn't been saved yet. */
         release: () => {
           clearTimeout(timer)
-          hydration++
-          const { dirty, owner } = get()
-          if (owner && (dirty.settings || dirty.ledger)) set({ ready: false, saveState: 'idle' })
-          else set({ ...freshData(), owner: null, ready: false, dirty: {}, saveState: 'idle', loadError: false })
+          const { owner, pending } = get()
+          if (owner && !hasPending(pending)) set({ ...freshData(), owner: null, legacy: null })
+          set({ user: null, ready: false, saveState: 'idle', loadError: false })
         },
 
         // ── Accounts ──────────────────────────────────────────────────────
-        selectAccount: (id) => change(['settings'], { activeAccountId: id }),
+        selectAccount: (id) => change({ settings: ['activeAccountId'] }, { activeAccountId: id }),
         createAccount: ({ name, type, startingBalance, rules }) => {
           const account = makeAccount({ name, type, startingBalance, rules })
-          change(['settings'], (s) => ({ accounts: [...s.accounts, account], activeAccountId: account.id }))
+          change({ settings: ['activeAccountId'], accounts: [account.id] }, (s) => ({ accounts: [...s.accounts, account], activeAccountId: account.id }))
           return account
         },
-        renameAccount: (id, name) => change(['settings'], (s) => ({
+        renameAccount: (id, name) => change({ accounts: [id] }, (s) => ({
           accounts: s.accounts.map((a) => (a.id === id ? { ...a, name } : a)),
         })),
-        resetAccount: (id, startingBalance) => change(['settings', 'ledger'], (s) => ({
-          accounts: s.accounts.map((a) => (a.id === id
-            ? { ...a, startingBalance: startingBalance ?? a.startingBalance, carry: 0, peakFloor: 0, resetAt: new Date().toISOString() }
-            : a)),
-          trades: s.trades.filter((t) => t.accountId !== id),
-        })),
+        resetAccount: (id, startingBalance) => change(
+          (s) => ({ accounts: [id], trades: s.trades.filter((t) => t.accountId === id).map((t) => t.id) }),
+          (s) => ({
+            accounts: s.accounts.map((a) => (a.id === id ? resized(a, startingBalance) : a)),
+            trades: s.trades.filter((t) => t.accountId !== id),
+          }),
+        ),
         deleteAccount: (id) => {
           if (isDefaultAccount(id)) return
-          change(['settings', 'ledger'], (s) => ({
-            accounts: s.accounts.filter((a) => a.id !== id),
-            trades: s.trades.filter((t) => t.accountId !== id),
-            activeAccountId: s.activeAccountId === id ? 'default-prop' : s.activeAccountId,
-          }))
+          change(
+            (s) => ({ settings: ['activeAccountId'], accounts: [id], trades: s.trades.filter((t) => t.accountId === id).map((t) => t.id) }),
+            (s) => ({
+              accounts: s.accounts.filter((a) => a.id !== id),
+              trades: s.trades.filter((t) => t.accountId !== id),
+              activeAccountId: s.activeAccountId === id ? 'default-prop' : s.activeAccountId,
+            }),
+          )
         },
 
         // ── Trades ────────────────────────────────────────────────────────
-        addTrade: (trade) => change(['ledger'], (s) => (
-          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, { ...trade, id: trade.id ?? newId() }] }
+        addTrade: (trade) => change({ trades: [trade.id] }, (s) => (
+          s.trades.some((t) => t.id === trade.id) ? null : { trades: [...s.trades, trade] }
         )),
-        updateTrade: (id, patch) => change(['ledger'], (s) => ({
+        updateTrade: (id, patch) => change({ trades: [id] }, (s) => ({
           trades: s.trades.map((t) => (t.id === id ? { ...t, ...patch } : t)),
         })),
-        deleteTrade: (id) => change(['ledger'], (s) => ({ trades: s.trades.filter((t) => t.id !== id) })),
+        deleteTrade: (id) => change({ trades: [id] }, (s) => ({ trades: s.trades.filter((t) => t.id !== id) })),
 
         // ── Chart ─────────────────────────────────────────────────────────
-        toggleIndicator: (key) => change(['settings'], (s) => ({ indicators: { ...s.indicators, [key]: !s.indicators[key] } })),
-        toggleLayer: (key) => change(['settings'], (s) => ({ layers: { ...s.layers, [key]: !s.layers[key] } })),
-        toggleSession: (key) => change(['settings'], (s) => ({ sessions: { ...s.sessions, [key]: !s.sessions[key] } })),
-        toggleMagnet: () => change(['settings'], (s) => ({ magnet: !s.magnet })),
-        toggleOpeningBox: () => change(['settings'], (s) => ({ openingBox: !s.openingBox })),
-        addDrawing: (drawing) => change(['settings'], (s) => ({ drawings: [...s.drawings, { id: newId(), ...drawing }] })),
-        updateDrawing: (id, patch) => change(['settings'], (s) => ({
+        toggleIndicator: (key) => change({ settings: ['indicators'] }, (s) => ({ indicators: { ...s.indicators, [key]: !s.indicators[key] } })),
+        toggleLayer: (key) => change({ settings: ['layers'] }, (s) => ({ layers: { ...s.layers, [key]: !s.layers[key] } })),
+        toggleSession: (key) => change({ settings: ['sessions'] }, (s) => ({ sessions: { ...s.sessions, [key]: !s.sessions[key] } })),
+        toggleMagnet: () => change({ settings: ['magnet'] }, (s) => ({ magnet: !s.magnet })),
+        toggleOpeningBox: () => change({ settings: ['openingBox'] }, (s) => ({ openingBox: !s.openingBox })),
+        addDrawing: (drawing) => {
+          const id = drawing.id ?? newId()
+          change({ drawings: [id] }, (s) => ({ drawings: [...s.drawings, { ...drawing, id }] }))
+        },
+        updateDrawing: (id, patch) => change({ drawings: [id] }, (s) => ({
           drawings: s.drawings.map((d) => (d.id === id ? { ...d, ...patch } : d)),
         })),
-        removeDrawing: (id) => change(['settings'], (s) => ({ drawings: s.drawings.filter((d) => d.id !== id) })),
-        setDrawings: (drawings) => change(['settings'], { drawings }),
+        removeDrawings: (ids) => change({ drawings: ids }, (s) => ({ drawings: s.drawings.filter((d) => !ids.includes(d.id)) })),
+        restoreDrawings: (drawings) => change({ drawings: drawings.map((d) => d.id) }, (s) => ({ drawings: [...s.drawings, ...drawings] })),
 
-        addToWatchlist: (symbol) => change(['settings'], (s) => (
+        addToWatchlist: (symbol) => change({ settings: ['watchlist'] }, (s) => (
           s.watchlist.includes(symbol) ? null : { watchlist: [...s.watchlist, symbol] }
         )),
-        removeFromWatchlist: (symbol) => change(['settings'], (s) => ({ watchlist: s.watchlist.filter((w) => w !== symbol) })),
+        removeFromWatchlist: (symbol) => change({ settings: ['watchlist'] }, (s) => ({ watchlist: s.watchlist.filter((w) => w !== symbol) })),
 
-        setRules: (rules) => change(['settings'], { rules }),
+        setRules: (rules) => change({ settings: ['rules'] }, { rules }),
       }
     },
     {
-      name: 'es-academy-v2',
+      name: STORE_KEY,
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeStorage),
       migrate: migratePersisted,
-      merge: (saved, current) => ({ ...current, ...complete(saved), owner: saved?.owner ?? null, dirty: saved?.dirty ?? {} }),
-      partialize: (s) => ({ ...dataOf(s), owner: s.owner, dirty: s.dirty }),
+      merge: (saved, current) => ({
+        ...current, ...complete(saved),
+        owner: saved?.owner ?? null, legacy: saved?.legacy ?? null, pending: { ...noPending(), ...saved?.pending },
+      }),
+      partialize: (s) => ({ ...dataOf(s), owner: s.owner, legacy: s.legacy, pending: s.pending }),
     },
   ),
 )
 
+/** Start an account over. Limits that follow the standard rules are scaled to the new size. */
+function resized(account, startingBalance = account.startingBalance) {
+  const standard = account.rules && Object.entries(propRules(account.startingBalance)).every(([k, v]) => account.rules[k] === v)
+  return {
+    ...account, startingBalance, carry: 0, peakFloor: 0, resetAt: new Date().toISOString(),
+    rules: standard ? propRules(startingBalance) : account.rules,
+  }
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => useStore.getState().flush())
+  const catchUp = () => { if (useStore.getState().user) useStore.getState().sync() }
+  window.addEventListener('online', catchUp)
+  document.addEventListener('visibilitychange', () => {
+    // Coming back to the tab: pick up what other devices did. Leaving it: save now, not in a second.
+    if (document.hidden ? hasPending(useStore.getState().pending) : Date.now() - checkedAt > 30000) catchUp()
+  })
+  // Another tab changed something. Its unsaved work is taken over here in case it gets closed, and
+  // anything it has already saved is read back from the cloud.
+  const shared = (d) => JSON.stringify([d.accounts, d.trades, d.drawings, d.watchlist])
+  let soon = null
+  window.addEventListener('storage', (e) => {
+    const s = useStore.getState()
+    if (e.key !== STORE_KEY || !e.newValue || !s.user) return
+    let theirs
+    try { theirs = JSON.parse(e.newValue).state } catch { return }
+    if (theirs?.owner !== s.owner) return
+    const data = complete(theirs)
+    const taken = adopt(s, s.pending, data, { ...noPending(), ...theirs.pending })
+    if (taken) useStore.setState({ ...complete({ ...dataOf(s), ...taken.data }), pending: taken.pending })
+    if (!taken && shared(data) === shared(s)) return
+    clearTimeout(soon)
+    soon = setTimeout(catchUp, 1500)
+  })
 }
 
 export const useActiveAccount = () => useStore((s) => s.accounts.find((a) => a.id === s.activeAccountId) ?? s.accounts[0])

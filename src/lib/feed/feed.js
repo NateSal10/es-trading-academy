@@ -33,7 +33,14 @@ async function request(ticker, interval, range) {
 // Once a symbol resolves to a contract, every timeframe uses the same one.
 const contracts = new Map()
 
-export const pinContract = (symbol, ticker) => contracts.set(symbol, ticker)
+// While a trade is on, its symbol stays on the contract it was opened in. If that contract can't be
+// reached we wait for it: another month trades at a different price.
+const pinned = new Set()
+export function pinContract(symbol, ticker) {
+  pinned.add(symbol)
+  contracts.set(symbol, ticker)
+}
+export const unpinContract = (symbol) => pinned.delete(symbol)
 
 class Feed {
   constructor(symbol, timeframe) {
@@ -100,12 +107,15 @@ class Feed {
   /** Publish simulated prices, but only if a bar has actually changed. */
   simulate() {
     // Never mix the two: if another timeframe has real prices, this one should wait for them.
-    if (this.siblings().some((f) => f.snapshot.source === 'yahoo')) return false
+    if (pinned.has(this.symbol) || this.siblings().some((f) => f.snapshot.source === 'yahoo')) return false
     const candles = simCandles(this.symbol, this.config.seconds)
     if (!candles) return false
     const a = this.snapshot.candles.at(-1)
     const b = candles.at(-1)
-    if (this.snapshot.source === 'sim' && a?.time === b.time && a.close === b.close) return true
+    if (this.snapshot.source === 'sim' && a?.time === b.time && a.close === b.close) {
+      this.publish({ updatedAt: Date.now() })
+      return true
+    }
     this.publish({ status: 'ready', source: 'sim', candles, contract: null, updatedAt: Date.now(), stale: false })
     return true
   }
@@ -121,7 +131,7 @@ class Feed {
     const step = interval === '60m' ? 3600 : seconds
     const preferred = contracts.get(this.symbol) ?? frontMonth(this.symbol)
     let missing = false
-    for (const ticker of new Set([preferred, this.symbol])) {
+    for (const ticker of pinned.has(this.symbol) ? [preferred] : new Set([preferred, this.symbol])) {
       const response = await request(ticker, interval, range)
       missing = !!response?.missing
       const candles = response?.data && parseYahoo(response.data, step)
@@ -142,10 +152,14 @@ class Feed {
 
   async poll() {
     const { interval, range, pollRange, seconds } = this.config
-    // After a long sleep a short poll would leave a hole, so ask for the full range again.
-    const asleep = Date.now() - this.snapshot.updatedAt > 12 * 3600 * 1000
-    const response = await request(this.snapshot.contract, interval, asleep ? range : pollRange)
-    const fresh = response?.data && parseYahoo(response.data, interval === '60m' ? 3600 : seconds)
+    const step = interval === '60m' ? 3600 : seconds
+    const ask = async (span) => {
+      const response = await request(this.snapshot.contract, interval, span)
+      return response?.data && parseYahoo(response.data, step)
+    }
+    let fresh = await ask(pollRange)
+    // After a long sleep the newest bars may not reach back to the ones we have. Fill the hole.
+    if (fresh?.length && fresh[0].time > this.raw.at(-1).time + step) fresh = await ask(range)
     if (!fresh?.length) {
       if (!this.snapshot.stale) this.publish({ stale: true })
       return

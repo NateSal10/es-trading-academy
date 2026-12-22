@@ -1,31 +1,80 @@
-// Turns data saved by earlier versions into the current shape. Two places can still hold it:
-// localStorage on a device that hasn't been opened since, and the Supabase rows.
+// Makes saved data safe to use, and turns data saved by earlier versions into the current shape.
+// Old data can turn up in localStorage on a device that hasn't been opened since, and in Supabase.
 
 import { defaultAccounts, isDefaultAccount, makeAccount } from '../lib/trading/account'
 import { newId } from '../lib/id'
 
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100
+const isRecord = (x) => !!x && typeof x === 'object' && !Array.isArray(x)
+
+/** A clean list from whatever was saved: no holes, no repeats. */
+export function cleanList(list, normalize) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  return list.filter(isRecord).map(normalize).filter((item) => !seen.has(item.id) && seen.add(item.id))
+}
+
+function validDate(t) {
+  if (typeof t.date === 'string' && Number.isFinite(Date.parse(t.date))) return t.date
+  const seconds = Number(t.closedAt ?? t.openedAt)
+  return new Date(seconds > 0 ? seconds * 1000 : Date.now()).toISOString()
+}
 
 export function normalizeTrade(t) {
   const pnl = cents(t.pnl)
-  const r = Number(t.r)
+  const r = t.r == null ? NaN : Number(t.r)
+  const number = (n) => (n == null || !Number.isFinite(Number(n)) ? undefined : Number(n))
   return {
     ...t,
     id: t.id ?? newId(),
-    symbol: t.symbol ?? 'ES=F',
-    exit: t.exit ?? t.closePrice,
-    contracts: t.contracts ?? 1,
+    symbol: typeof t.symbol === 'string' ? t.symbol : 'ES=F',
+    side: t.side === 'SHORT' ? 'SHORT' : 'LONG',
+    entry: number(t.entry),
+    exit: number(t.exit ?? t.closePrice),
+    contracts: number(t.contracts) ?? 1,
     pnl,
     // Hand-closed losers used to be saved with a positive R.
     r: Number.isFinite(r) ? Math.sign(pnl) * Math.abs(r) : undefined,
     accountId: t.accountId ?? (t.accountType === 'paper' ? 'default-paper' : 'default-prop'),
-    date: t.date ?? new Date().toISOString(),
+    date: validDate(t),
   }
 }
 
 export function normalizeAccount(a) {
-  const base = makeAccount(a)
-  return { ...base, carry: cents(a.carry), peakFloor: cents(a.peakFloor), resetAt: a.resetAt ?? null }
+  const type = a.type === 'paper' ? 'paper' : 'prop'
+  const startingBalance = Number(a.startingBalance) > 0 ? Number(a.startingBalance) : type === 'paper' ? 10000 : 50000
+  const rules = Object.fromEntries(Object.entries(a.rules ?? {}).map(([k, v]) => [k, Number(v)]).filter(([, v]) => v > 0))
+  return {
+    ...makeAccount({ id: a.id, name: String(a.name || 'Account'), type, startingBalance, rules }),
+    carry: cents(a.carry),
+    peakFloor: cents(a.peakFloor),
+    resetAt: a.resetAt ?? null,
+    ...(a.recovered && { recovered: true }),
+  }
+}
+
+export const cleanTrades = (list) => cleanList(list, normalizeTrade)
+export const cleanAccounts = (list) => cleanList(list, normalizeAccount)
+export const cleanDrawings = (list) => cleanList(list, (d) => {
+  const { color, ...rest } = d // eslint-disable-line no-unused-vars
+  return { symbol: 'ES=F', ...rest, id: d.id ?? newId() }
+}).filter((d) => (d.type === 'hline' ? Number.isFinite(d.price) : Number.isFinite(d.p1?.time) && Number.isFinite(d.p2?.time)))
+
+/**
+ * Trades can point at an account we have no record of: earlier versions never saved the account list
+ * to the cloud. Rather than lose or hide them, give each such group an account.
+ */
+export function adoptOrphans(accounts, trades, known = []) {
+  const ids = new Set(accounts.map((a) => a.id))
+  const out = [...accounts]
+  for (const t of trades) {
+    if (ids.has(t.accountId)) continue
+    ids.add(t.accountId)
+    out.push(known.find((a) => a.id === t.accountId) ?? normalizeAccount({
+      id: t.accountId, name: 'Recovered account', type: t.accountType === 'paper' ? 'paper' : 'prop', recovered: true,
+    }))
+  }
+  return out
 }
 
 /**
@@ -34,45 +83,42 @@ export function normalizeAccount(a) {
  * are taken back out here.
  */
 export function ledgerFromLegacy({ account, paperAccount, namedAccounts }) {
-  const raw = paperAccount?.trades ?? []
-  const trades = raw.map(normalizeTrade)
-  const sum = (list) => list.reduce((total, t) => total + cents(t.pnl), 0)
+  const trades = cleanTrades(paperAccount?.trades)
+  const sum = (list) => list.reduce((total, t) => total + t.pnl, 0)
   const accounts = defaultAccounts()
 
-  const settle = (target, saved, type) => {
+  const settle = (index, saved, type) => {
     if (!saved) return
+    const target = accounts[index]
     const startingBalance = Number(saved.startingBalance) || target.startingBalance
-    Object.assign(target, makeAccount({ ...target, startingBalance }))
-    const typed = raw.filter((t) => (t.accountType ?? 'prop') === type)
-    target.carry = cents((Number(saved.balance) || startingBalance) - startingBalance - sum(typed))
-    if (Number(saved.peakBalance) > startingBalance && !typed.some((t) => t.accountId && !isDefaultAccount(t.accountId))) {
-      target.peakFloor = cents(saved.peakBalance)
+    const typed = trades.filter((t) => (t.accountType ?? 'prop') === type)
+    const peak = Number(saved.peakBalance)
+    accounts[index] = {
+      ...makeAccount({ ...target, rules: null, startingBalance }),
+      carry: cents((Number(saved.balance) || startingBalance) - startingBalance - sum(typed)),
+      // The old peak is only this account's own if nothing else was mixed into it.
+      peakFloor: peak > startingBalance && typed.every((t) => isDefaultAccount(t.accountId)) ? cents(peak) : 0,
     }
   }
-  settle(accounts[0], account, 'prop')
-  settle(accounts[1], paperAccount, 'paper')
+  settle(0, account, 'prop')
+  settle(1, paperAccount, 'paper')
 
-  for (const named of namedAccounts ?? []) {
-    if (isDefaultAccount(named.id)) {
-      accounts.find((a) => a.id === named.id).name = named.name
+  for (const named of Array.isArray(namedAccounts) ? namedAccounts.filter(isRecord) : []) {
+    const existing = accounts.find((a) => a.id === named.id)
+    if (existing) {
+      if (named.name) existing.name = String(named.name)
       continue
     }
-    const startingBalance = Number(named.startingBalance) || 50000
-    accounts.push(normalizeAccount({
-      ...named, startingBalance,
-      carry: (Number(named.balance) || startingBalance) - startingBalance - sum(trades.filter((t) => t.accountId === named.id)),
-    }))
+    const base = normalizeAccount(named)
+    const start = base.startingBalance
+    accounts.push({
+      ...base,
+      carry: cents((Number(named.balance) || start) - start - sum(trades.filter((t) => t.accountId === named.id))),
+      peakFloor: Number(named.peakBalance) > start ? cents(named.peakBalance) : 0,
+    })
   }
-
-  // Trades whose account was deleted used to linger unseen. Nothing can show them, so let them go.
-  const known = new Set(accounts.map((a) => a.id))
-  return { accounts, trades: trades.filter((t) => known.has(t.accountId)) }
+  return { accounts: adoptOrphans(accounts, trades), trades }
 }
-
-export const normalizeDrawings = (drawings) =>
-  (drawings ?? [])
-    .filter((d) => d && (d.type === 'hline' ? Number.isFinite(d.price) : d.p1?.time && d.p2?.time))
-    .map(({ color, ...d }) => ({ symbol: 'ES=F', ...d })) // eslint-disable-line no-unused-vars
 
 export function migratePersisted(old, version) {
   if (version >= 1 || !old) return old
@@ -84,7 +130,10 @@ export function migratePersisted(old, version) {
     sessions: old.sessions,
     magnet: !!old.magnetEnabled,
     openingBox: !!old.brStrategy,
-    drawings: normalizeDrawings(old.drawings),
+    drawings: old.drawings,
     watchlist: old.watchlist,
+    // These three only ever existed on the device. They are needed once more when the cloud's copy
+    // of the same old data is read.
+    legacy: { namedAccounts: old.namedAccounts ?? [], activeAccountId: old.activeAccountId, watchlist: old.watchlist },
   }
 }

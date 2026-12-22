@@ -63,6 +63,12 @@ export function tradingDay(ts) {
   return day
 }
 
+/** The day a daily candle covers. Yahoo stamps them at midnight, except the newest, which carries the last trade. */
+export function barDay(ts) {
+  const { date, minutes } = etParts(ts)
+  return minutes === 0 ? date : tradingDay(ts)
+}
+
 export const tradingDayOf = (isoDate) => {
   const ms = Date.parse(isoDate)
   return Number.isNaN(ms) ? null : tradingDay(ms / 1000)

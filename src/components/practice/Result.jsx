@@ -8,17 +8,18 @@ import { Segmented } from '../ui/fields'
 export default function Result({ trade }) {
   const outcome = trade.pnl > 0 ? 'win' : trade.pnl < 0 ? 'loss' : 'even'
   return (
-    <section className="result" data-outcome={outcome} data-testid="trade-result" aria-label="Trade result">
+    <section className="result" data-outcome={outcome} tabIndex={-1} data-focus data-testid="trade-result" aria-label="Trade result">
       <h2>{REASONS[trade.reason]}</h2>
       <div className="card-result">
         <strong className="num" data-testid="result-pnl">{signedMoney(trade.pnl)}</strong>
         <span className="num">{rMultiple(trade.r)}</span>
       </div>
       <p className="num quiet">{trade.side === 'LONG' ? 'Long' : 'Short'} {trade.contracts} {shortSymbol(trade.symbol)}, in at {price(trade.entry)}, out at {price(trade.exit)}</p>
+      <p className="small quiet">1R is what you had at risk when you got in.{trade.simulated && ' This trade was on simulated prices.'}</p>
       <div className="field">
         <span className="label">How well did you follow your plan?</span>
         <Segmented
-          label="Grade" value={trade.grade ?? null} options={GRADES.map((g) => ({ value: g, label: g }))}
+          label="How well did you follow your plan?" value={trade.grade ?? null} options={GRADES.map((g) => ({ value: g, label: g }))}
           onChange={(grade) => useStore.getState().updateTrade(trade.id, { grade })}
         />
       </div>

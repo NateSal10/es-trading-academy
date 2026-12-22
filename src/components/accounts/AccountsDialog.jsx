@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import useStore from '../../store'
 import useDesk from '../../store/desk'
 import { toast } from '../../store/toast'
 import { isDefaultAccount, propRules } from '../../lib/trading/account'
+import { catchFocus } from '../../lib/hooks'
 import { money, plural } from '../../lib/format'
 import Modal from '../ui/Modal'
 import { NumberField, Segmented } from '../ui/fields'
 import { useBalances } from './useSummary'
 
-export default function AccountsDialog({ onClose }) {
+export default function AccountsDialog({ onClose, reset }) {
   const accounts = useBalances()
   const [creating, setCreating] = useState(false)
   return (
@@ -17,7 +18,7 @@ export default function AccountsDialog({ onClose }) {
         ? <CreateAccount onDone={() => setCreating(false)} />
         : (
           <>
-            <ul className="account-list">{accounts.map((a) => <AccountRow key={a.id} account={a} />)}</ul>
+            <ul className="account-list">{accounts.map((a) => <AccountRow key={a.id} account={a} start={a.id === reset ? 'reset' : null} />)}</ul>
             <div><button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>New account</button></div>
           </>
         )}
@@ -30,10 +31,22 @@ function describe(a) {
   return `Prop account. Daily loss ${money(a.rules.dailyLoss)}, drawdown ${money(a.rules.maxDrawdown)}, target ${money(a.rules.profitTarget)}, up to ${plural(a.rules.maxContracts, 'contract')}`
 }
 
-function AccountRow({ account }) {
-  const [mode, setMode] = useState(null) // 'rename' | 'reset' | 'delete'
+const taken = (name, except) => useStore.getState().accounts.some((a) => a.id !== except && a.name.trim().toLowerCase() === name.trim().toLowerCase())
+const nameProblem = (name, except) => (!name.trim() ? 'Give the account a name.' : taken(name, except) ? 'You already have an account with that name.' : null)
+
+function AccountRow({ account, start: opening }) {
+  const row = useRef(null)
+  const [mode, setModeNow] = useState(opening) // 'rename' | 'reset' | 'delete'
+  const [problem, setProblem] = useState(null)
+  // Closing a form puts focus back on the button that opened it.
+  const setMode = (next) => {
+    const from = mode
+    setProblem(null)
+    setModeNow(next)
+    if (!next) catchFocus(() => row.current?.querySelector(`[data-mode=${from}]`))
+  }
   const [name, setName] = useState(account.name)
-  const [start, setStart] = useState(account.startingBalance)
+  const [balance, setStart] = useState(account.startingBalance)
   const store = useStore.getState()
   const count = useStore((s) => s.trades.filter((t) => t.accountId === account.id).length)
   const busy = useDesk((s) => s.order?.accountId === account.id)
@@ -46,32 +59,41 @@ function AccountRow({ account }) {
   }
 
   return (
-    <li>
+    <li ref={row}>
       <div className="account-line">
         <div><strong>{account.name}</strong><p className="small quiet">{describe(account)}</p></div>
         <b className="num">{money(account.balance)}</b>
       </div>
       {!mode && (
         <div className="account-line">
-          <button type="button" className="btn btn-small" onClick={() => begin('rename')}>Rename</button>
-          <button type="button" className="btn btn-small" onClick={() => begin('reset')}>Reset</button>
-          {!isDefaultAccount(account.id) && <button type="button" className="btn btn-small" onClick={() => begin('delete')}>Delete</button>}
+          <button type="button" className="btn btn-small" data-mode="rename" onClick={() => begin('rename')}>Rename<span className="sr-only"> {account.name}</span></button>
+          <button type="button" className="btn btn-small" data-mode="reset" onClick={() => begin('reset')}>Reset<span className="sr-only"> {account.name}</span></button>
+          {!isDefaultAccount(account.id) && <button type="button" className="btn btn-small" data-mode="delete" onClick={() => begin('delete')}>Delete<span className="sr-only"> {account.name}</span></button>}
         </div>
       )}
       {mode === 'rename' && (
-        <form className="account-line" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { store.renameAccount(account.id, name.trim()); setMode(null) } }}>
-          <input className="input" autoFocus aria-label="Account name" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="btn btn-primary btn-small" disabled={!name.trim()}>Save</button>
+        <form className="account-line" onSubmit={(e) => {
+          e.preventDefault()
+          const wrong = nameProblem(name, account.id)
+          setProblem(wrong)
+          if (wrong) return
+          if (name.trim() !== account.name) store.renameAccount(account.id, name.trim())
+          setMode(null)
+        }}
+        >
+          <input className="input" autoFocus aria-label="Account name" maxLength={40} value={name} aria-invalid={!!problem} onChange={(e) => { setName(e.target.value); setProblem(null) }} />
+          <button className="btn btn-primary btn-small">Save</button>
           <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
         </form>
       )}
+      {problem && <p className="error" role="alert">{problem}</p>}
       {mode === 'reset' && (
-        <form className="notice" data-tone="down" onSubmit={(e) => { e.preventDefault(); store.resetAccount(account.id, start); setMode(null); toast(`${account.name} is back to ${money(start)}.`) }}>
+        <form className="notice" data-tone="down" onSubmit={(e) => { e.preventDefault(); store.resetAccount(account.id, balance); setMode(null); toast(`${account.name} is back to ${money(balance)}.`) }}>
           <p>This removes {plural(count, 'trade')} from {account.name} for good and starts the balance again.</p>
-          <NumberField label="Starting balance" value={start} onChange={setStart} step={1000} min={100} unit="$" invalid={!(start >= 100)} />
+          <NumberField label="Starting balance" value={balance} onChange={setStart} step={1000} min={100} unit="$" error={balance >= 100 ? null : 'Enter at least $100.'} />
           <div className="account-line">
-            <button className="btn btn-danger btn-small" disabled={!(start >= 100)}>Reset account</button>
-            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Keep it</button>
+            <button className="btn btn-danger btn-small" disabled={!(balance >= 100)}>Reset account</button>
+            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
           </div>
         </form>
       )}
@@ -80,7 +102,7 @@ function AccountRow({ account }) {
           <p>Delete {account.name} and its {plural(count, 'trade')}? This can’t be undone.</p>
           <div className="account-line">
             <button type="button" className="btn btn-danger btn-small" onClick={() => { store.deleteAccount(account.id); toast(`${account.name} deleted.`) }}>Delete account</button>
-            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Keep it</button>
+            <button type="button" className="btn btn-small" onClick={() => setMode(null)}>Cancel</button>
           </div>
         </div>
       )}
@@ -90,6 +112,7 @@ function AccountRow({ account }) {
 
 function CreateAccount({ onDone }) {
   const [name, setName] = useState('')
+  const [tried, setTried] = useState(false)
   const [type, setType] = useState('prop')
   const [startingBalance, setStart] = useState(50000)
   const [rules, setRules] = useState(() => propRules(50000))
@@ -98,12 +121,14 @@ function CreateAccount({ onDone }) {
     if (n >= 100) setRules(propRules(n))
   }
   const rule = (key) => (n) => setRules((r) => ({ ...r, [key]: n }))
+  const positive = (key) => (rules[key] > 0 ? null : 'Enter an amount above zero.')
+  const wrong = tried && nameProblem(name)
   const rulesOk = type === 'paper' || (Object.values(rules).every((n) => n > 0) && Number.isInteger(rules.maxContracts))
-  const ok = name.trim() && startingBalance >= 100 && rulesOk
   return (
     <form onSubmit={(e) => {
       e.preventDefault()
-      if (!ok) return
+      setTried(true)
+      if (nameProblem(name) || !(startingBalance >= 100) || !rulesOk) return
       const account = useStore.getState().createAccount({ name: name.trim(), type, startingBalance, rules: type === 'prop' ? rules : null })
       toast(`${account.name} created. It’s now your active account.`)
       onDone()
@@ -112,24 +137,25 @@ function CreateAccount({ onDone }) {
       <div className="form-grid">
         <div className="field wide">
           <label htmlFor="new-account-name">Name</label>
-          <input id="new-account-name" className="input" autoFocus maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="new-account-name" className="input" autoFocus maxLength={40} value={name} aria-invalid={!!wrong} aria-describedby={wrong ? 'new-account-problem' : undefined} onChange={(e) => setName(e.target.value)} />
+          {wrong && <span className="error" id="new-account-problem" role="alert">{wrong}</span>}
         </div>
         <div className="wide">
           <Segmented label="Type" value={type} onChange={setType} options={[{ value: 'prop', label: 'Prop, with limits' }, { value: 'paper', label: 'Paper, no limits' }]} />
         </div>
-        <div className="wide"><NumberField label="Starting balance" value={startingBalance} onChange={setBalance} step={5000} min={100} unit="$" invalid={!(startingBalance >= 100)} /></div>
+        <div className="wide"><NumberField label="Starting balance" value={startingBalance} onChange={setBalance} step={5000} min={100} unit="$" error={startingBalance >= 100 ? null : 'Enter at least $100.'} /></div>
         {type === 'prop' && (
           <>
-            <NumberField label="Daily loss limit" value={rules.dailyLoss} onChange={rule('dailyLoss')} step={100} min={1} unit="$" invalid={!(rules.dailyLoss > 0)} />
-            <NumberField label="Max drawdown" value={rules.maxDrawdown} onChange={rule('maxDrawdown')} step={100} min={1} unit="$" invalid={!(rules.maxDrawdown > 0)} />
-            <NumberField label="Profit target" value={rules.profitTarget} onChange={rule('profitTarget')} step={100} min={1} unit="$" invalid={!(rules.profitTarget > 0)} />
-            <NumberField label="Most contracts" value={rules.maxContracts} onChange={rule('maxContracts')} min={1} invalid={!Number.isInteger(rules.maxContracts)} />
+            <NumberField label="Daily loss limit" value={rules.dailyLoss} onChange={rule('dailyLoss')} step={100} min={1} unit="$" error={positive('dailyLoss')} />
+            <NumberField label="Max drawdown" value={rules.maxDrawdown} onChange={rule('maxDrawdown')} step={100} min={1} unit="$" error={positive('maxDrawdown')} />
+            <NumberField label="Profit target" value={rules.profitTarget} onChange={rule('profitTarget')} step={100} min={1} unit="$" error={positive('profitTarget')} />
+            <NumberField label="Contract limit" value={rules.maxContracts} onChange={rule('maxContracts')} min={1} digits={0} error={Number.isInteger(rules.maxContracts) && rules.maxContracts > 0 ? null : 'Enter a whole number.'} />
             <p className="hint wide">These follow the Alpha Futures Zero rules, scaled to your balance.</p>
           </>
         )}
         <div className="modal-actions wide">
           <button type="button" className="btn" onClick={onDone}>Back</button>
-          <button className="btn btn-primary" disabled={!ok}>Create account</button>
+          <button className="btn btn-primary">Create account</button>
         </div>
       </div>
     </form>

@@ -5,13 +5,14 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import {
-  advanceAll, barsSince, closeTrade, cursorAt, placeOrder, validateExits, validateOrder,
+  advanceAll, barsSince, closeTrade, cursorAt, expectedFill, fillIfBetter, placeOrder, validateExits, validateOrder,
 } from '../lib/trading/engine'
-import { maxContracts } from '../lib/trading/account'
+import { maxSize, summarize } from '../lib/trading/account'
 import { TIMEFRAMES } from '../lib/feed/candles'
-import { pinContract } from '../lib/feed/feed'
-import { defaultStop, isFuture, roundToTick, shortSymbol, tickSize } from '../lib/instruments'
-import { signedMoney } from '../lib/format'
+import { pinContract, unpinContract } from '../lib/feed/feed'
+import { defaultStop, isFuture, roundToTick, shortSymbol, tickSize, unitName } from '../lib/instruments'
+import { price as show, signedMoney } from '../lib/format'
+import { safeStorage } from '../lib/storage'
 import useStore from './index'
 import { toast } from './toast'
 
@@ -36,22 +37,27 @@ function startingPrices(ticket, symbol, last) {
   return { entry: level, trigger: ticket.type === 'stop_limit' ? level : null }
 }
 
-/** The order the ticket currently describes, priced against `last`. */
+/**
+ * The order the ticket currently describes, priced against `last`. Stops and targets on the ticket are
+ * distances, measured from where the order should fill.
+ */
 export function draftOrder(ticket, symbol, last) {
   if (!ticket.side) return null
-  const entry = ticket.type === 'market' ? last : ticket.entry
-  if (entry == null) return null
+  if (ticket.type === 'market' ? last == null : ticket.entry == null) return null
   const d = dir(ticket.side)
-  return {
+  const order = {
     symbol, side: ticket.side, type: ticket.type, contracts: ticket.contracts,
-    entry, trigger: ticket.type === 'stop_limit' ? ticket.trigger : null,
-    sl: roundToTick(entry - ticket.stop * d, symbol),
-    tp: roundToTick(entry + ticket.target * d, symbol),
+    entry: ticket.type === 'market' ? last : roundToTick(ticket.entry, symbol),
+    trigger: ticket.type === 'stop_limit' ? roundToTick(ticket.trigger, symbol) : null,
     trail: ticket.trailOn ? ticket.trail : null,
   }
+  const fill = expectedFill(order, last)
+  // Rounded to a tick but never to nothing, so a typed 0.13 is still a real stop.
+  const reach = (points) => (points > 0 ? Math.max(tickSize(symbol), roundToTick(points, symbol)) : NaN)
+  return { ...order, sl: roundToTick(fill - reach(ticket.stop) * d, symbol), tp: roundToTick(fill + reach(ticket.target) * d, symbol) }
 }
 
-const describe = (order) => `${order.side === 'LONG' ? 'Bought' : 'Sold'} ${order.contracts} ${shortSymbol(order.symbol)} at ${order.entry.toFixed(2)}`
+const describe = (order) => `${order.side === 'LONG' ? 'Bought' : 'Sold'} ${order.contracts} ${shortSymbol(order.symbol)} at ${show(order.entry)}`
 
 export const REASONS = {
   target: 'Target hit',
@@ -60,22 +66,49 @@ export const REASONS = {
   manual: 'Closed by hand',
 }
 
+/** Whether these are the prices an order was opened on: the same source, and the same contract month. */
+export const samePrices = (order, { source, contract }) =>
+  order.mode !== 'live' || ((order.source ?? null) === (source ?? null) && (order.contract ?? null) === (contract ?? null))
+
+const NOTHING = { order: null, cursor: null, changedAt: 0 }
+
 const initial = () => ({
   symbol: 'ES=F',
   timeframe: '5m',
   ticket: freshTicket('ES=F', null),
   order: null,
   cursor: null,
+  changedAt: 0,   // when the live order last changed, so open tabs can tell whose copy is newer
+  parked: NOTHING, // the live order as other tabs have it, while this one is in a replay
   result: null,   // the trade that just finished, until dismissed
   replay: null,   // { candles, seconds, index, playing, speed, waiting, clock }
   drawTool: null, // 'hline' | 'line' | 'box'
 })
 
+const DESK_KEY = 'tradeforge-desk'
+const REPLAY_KEY = 'tradeforge-replay'
+
+/** The live order to save: this tab's own, or while it is in a replay, what it knows of the others'. */
+const liveOrder = (s) => (s.replay ? s.parked : { order: s.order, cursor: s.order ? s.cursor : null, changedAt: s.changedAt })
+
+/** A replay belongs to its tab. Reloading picks it up again at the same moment. */
+function reopenReplay(saved) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(REPLAY_KEY))
+    if (!kept || kept.userId !== saved?.userId) return null
+    const { symbol, timeframe, order, ...replay } = kept
+    return {
+      symbol, timeframe, order, ticket: freshTicket(symbol, null), parked: { order: saved.order, cursor: saved.cursor, changedAt: saved.changedAt ?? 0 },
+      replay: { ...replay, candles: [], index: 0, playing: false, waiting: true },
+    }
+  } catch { return null }
+}
+
 const useDesk = create(
   persist(
     (set, get) => {
       const finish = (trade) => {
-        useStore.getState().addTrade(trade)
+        useStore.getState().addTrade(get().order?.source === 'sim' ? { ...trade, simulated: true } : trade)
         set((s) => ({
           order: null, cursor: null, result: trade,
           replay: s.replay && { ...s.replay, playing: false },
@@ -86,8 +119,8 @@ const useDesk = create(
       const settle = (before, { order, trade }, patch = {}) => {
         if (trade) {
           if (before.status === 'working') toast('Your order filled.')
-          set(patch)
           finish(trade)
+          set((s) => ({ ...patch, cursor: null, replay: patch.replay ?? s.replay }))
           return
         }
         if (before.status === 'working' && order.status === 'open') toast(`${describe(order)}.`, { tone: order.side === 'LONG' ? 'up' : 'down' })
@@ -100,7 +133,7 @@ const useDesk = create(
         /** Orders are saved per device. If someone else signs in, they start with a clean desk. */
         claim: (userId) => {
           const { userId: previous } = get()
-          if (previous && previous !== userId) set({ ...initial(), acknowledged: {} })
+          if (previous && previous !== userId) set({ ...initial(), acknowledged: {}, changedAt: Date.now() })
           set({ userId })
         },
 
@@ -139,6 +172,7 @@ const useDesk = create(
 
         // ── Ticket ────────────────────────────────────────────────────────
         setSide: (side, last) => set((s) => {
+          if (s.ticket.side === side) return {}
           const ticket = { ...s.ticket, side }
           // The first price for a stock decides its stop distance.
           if (!isFuture(s.symbol) && last != null && !s.ticket.side) Object.assign(ticket, (({ stop, target, trail }) => ({ stop, target, trail }))(freshTicket(s.symbol, last)))
@@ -149,6 +183,8 @@ const useDesk = create(
           return { ticket: { ...ticket, ...startingPrices(ticket, s.symbol, last) } }
         }),
         setTicket: (patch) => set((s) => ({ ticket: { ...s.ticket, ...patch } })),
+        /** The market moved to different prices altogether, so levels picked against the old ones mean nothing. */
+        repriceTicket: (last) => set((s) => (s.ticket.side ? { ticket: { ...s.ticket, ...startingPrices(s.ticket, s.symbol, last) } } : {})),
         clearTicket: () => set((s) => ({ ticket: { ...s.ticket, side: null, entry: null, trigger: null } })),
 
         /** Move one of the draft's lines, from a chart drag or click. */
@@ -159,27 +195,32 @@ const useDesk = create(
           const p = roundToTick(price, symbol)
           const d = dir(ticket.side)
           const tick = tickSize(symbol)
+          const fill = expectedFill(draft, last)
           if (line === 'entry' && ticket.type !== 'market') get().setTicket({ entry: p })
           if (line === 'trigger') get().setTicket({ trigger: p })
-          if (line === 'sl') get().setTicket({ stop: Math.max(tick, +((draft.entry - p) * d).toFixed(2)) })
-          if (line === 'tp') get().setTicket({ target: Math.max(tick, +((p - draft.entry) * d).toFixed(2)) })
+          if (line === 'sl') get().setTicket({ stop: Math.max(tick, +((fill - p) * d).toFixed(2)) })
+          if (line === 'tp') get().setTicket({ target: Math.max(tick, +((p - fill) * d).toFixed(2)) })
         },
 
-        /**
-         * Send the ticket. `bar` is the newest bar the trader can see and `last` its price.
-         * Returns an error message, or null once the order is in.
-         */
-        submit: ({ bar, last, source = null, contract = null }) => {
+        // `quote` is what the trader is looking at: { bar, last, source, contract, blocked }, where
+        // `blocked` says why live prices can't be traded on just now.
+
+        /** Send the ticket. Returns an error message, or null once the order is in. */
+        submit: (quote) => {
+          const { bar, last, source = null, contract = null, blocked } = quote
           const { ticket, symbol, order, replay } = get()
           if (order) return 'You already have an order on.'
+          if (blocked) return blocked
+          if (replay && replay.index >= replay.candles.length) return 'Replay has reached the end of its prices. Go back to trade.'
           const store = useStore.getState()
           const account = store.accounts.find((a) => a.id === store.activeAccountId)
           const draft = draftOrder(ticket, symbol, last)
           if (!draft) return 'Choose buy or sell first.'
           const problem = validateOrder(draft, last)
           if (problem) return problem
-          const limit = maxContracts(account)
-          if (isFuture(symbol) && draft.contracts > limit) return `This account can hold ${limit} at most.`
+          const limit = maxSize(account, summarize(account, store.trades).balance, isFuture(symbol), draft.entry)
+          if (draft.contracts > limit) return `This account can hold ${limit} ${unitName(symbol, limit)} at most.`
+          if (!replay && contract) pinContract(symbol, contract)
           const placed = placeOrder({
             ...draft, accountId: account.id, mode: replay ? 'replay' : 'live', source, contract,
           }, last, bar.time)
@@ -197,31 +238,47 @@ const useDesk = create(
           set({ order: null, cursor: null })
           toast('Order cancelled.')
         },
-        closePosition: (last, time) => {
-          const { order } = get()
-          if (order?.status !== 'open' || last == null) return
-          finish(closeTrade(order, last, 'manual', time))
+        /** Drop a position whose prices can't be reached, recording nothing. */
+        abandon: () => {
+          if (!get().order) return
+          set({ order: null, cursor: null })
+          toast('Trade dropped. Nothing was recorded.')
         },
-        /** Change a stop, target or pending price. Returns an error message or null. */
-        amend: (patch, last) => {
+        /** Close at the current price. Returns an error message or null. */
+        closePosition: ({ last, bar, blocked }) => {
+          const { order } = get()
+          if (order?.status !== 'open' || last == null) return null
+          if (blocked) return blocked
+          finish(closeTrade(order, last, 'manual', bar.time))
+          return null
+        },
+        /** Change a stop, target, trail or pending price. Returns an error message or null. */
+        amend: (patch, { last, bar, blocked }) => {
           const { order } = get()
           if (!order) return null
+          if (blocked) return blocked
+          const working = order.status === 'working'
+          // It filled while its line was still being dragged.
+          if (!working && ('entry' in patch || 'trigger' in patch)) return null
           const next = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, typeof v === 'number' && k !== 'trail' ? roundToTick(v, order.symbol) : v]))
-          if (order.status === 'working') {
-            // Once a stop limit has triggered it is simply a limit order waiting at its price.
-            const problem = validateOrder({ ...order, ...next, type: order.triggered ? 'limit' : order.type }, last)
-            if (problem) return problem
-          } else {
-            const problem = validateExits(order, next, last)
-            if (problem) return problem
+          if ('entry' in next && !('sl' in next) && !('tp' in next)) {
+            // The stop and target keep their distance from the entry.
+            const by = next.entry - order.entry
+            Object.assign(next, { sl: roundToTick(order.sl + by, order.symbol), tp: roundToTick(order.tp + by, order.symbol) })
           }
-          set({ order: { ...order, ...next } })
+          if ('sl' in next) next.trailed = false // placed by hand now
+          let amended = { ...order, ...next }
+          const problem = working ? validateOrder(amended, last) : validateExits(order, next, last)
+          if (problem) return problem
+          if (working) amended = fillIfBetter(amended, last, bar?.time)
+          set({ order: amended })
+          if (working && amended.status === 'open') toast(`${describe(amended)}.`, { tone: amended.side === 'LONG' ? 'up' : 'down' })
           return null
         },
         dismissResult: () => set({ result: null }),
 
         /** New live bars for the order's symbol. */
-        tickLive: ({ candles, source }) => {
+        tickLive: ({ candles, source, contract }) => {
           const { order, cursor } = get()
           if (order?.mode !== 'live' || !candles.length) return
           if (order.source !== source) {
@@ -231,6 +288,7 @@ const useDesk = create(
             }
             return
           }
+          if (!samePrices(order, { source, contract })) return
           const bars = barsSince(cursor, candles)
           if (!bars.length) return
           settle(order, advanceAll(order, bars), { cursor: cursorAt(candles[candles.length - 1]) })
@@ -240,27 +298,29 @@ const useDesk = create(
         replayClock: () => {
           const { replay } = get()
           if (!replay) return null
-          if (replay.waiting) return replay.clock
+          // Until you step, keep the exact moment you were at, so trying a bigger candle loses nothing.
+          if (replay.waiting || replay.clock) return replay.clock
           const bar = replay.candles[replay.index - 1]
           return bar ? bar.time + replay.seconds : null
         },
-        startReplay: (candles, index) => {
+        startReplay: ({ candles, source, contract }, index) => {
           const { order, timeframe } = get()
           if (order) {
             toast('Close your live trade before starting a replay.', { tone: 'warn' })
             return
           }
           set((s) => ({
-            replay: { candles, seconds: TIMEFRAMES[timeframe].seconds, index: Math.max(1, Math.min(index, candles.length)), playing: false, speed: 1, waiting: false },
+            parked: { order: null, cursor: null, changedAt: s.changedAt },
+            replay: { candles, source, contract, clock: null, seconds: TIMEFRAMES[timeframe].seconds, index: Math.max(1, Math.min(index, candles.length)), playing: false, speed: 1, waiting: false },
             result: null, ticket: { ...s.ticket, side: null, entry: null, trigger: null },
           }))
         },
         exitReplay: () => set((s) => ({
-          replay: null, result: null, order: s.order?.mode === 'replay' ? null : s.order, cursor: null,
+          replay: null, result: null, ...s.parked, parked: NOTHING,
           ticket: { ...s.ticket, side: null, entry: null, trigger: null },
         })),
         /** Candles for a new symbol or timeframe are in. Pick up at the same moment, showing only finished bars. */
-        resumeReplay: (candles) => set((s) => {
+        resumeReplay: ({ candles, source, contract }) => set((s) => {
           if (!s.replay?.waiting) return {}
           const { seconds } = TIMEFRAMES[s.timeframe]
           let index = 0
@@ -269,7 +329,13 @@ const useDesk = create(
             index = Math.min(60, candles.length)
           }
           while (index < candles.length && candles[index].time + seconds <= s.replay.clock) index++
-          return { replay: { ...s.replay, candles, seconds, index: Math.max(1, index), waiting: false } }
+          const replay = { ...s.replay, candles, source, contract, seconds, index: Math.max(1, index), waiting: false }
+          // Coming back after a reload, a trade can only carry on against the prices it was made on.
+          if (s.order && (s.replay.source !== source || s.replay.contract !== contract)) {
+            toast('Your replay trade was made on prices that aren’t available now, so it was dropped.', { tone: 'warn' })
+            return { replay, order: null }
+          }
+          return { replay }
         }),
         setReplay: (patch) => set((s) => ({ replay: s.replay && { ...s.replay, ...patch } })),
         /** Move to a bar. Going forward plays every bar in between; going back is blocked mid-trade. */
@@ -284,12 +350,12 @@ const useDesk = create(
             return
           }
           if (!order || target <= replay.index) {
-            set({ replay: { ...replay, index: target, playing: replay.playing && !atEnd } })
+            set({ replay: { ...replay, clock: null, index: target, playing: replay.playing && !atEnd } })
             return
           }
           const outcome = advanceAll(order, replay.candles.slice(replay.index, target))
           settle(order, outcome, {
-            replay: { ...replay, index: outcome.trade ? replay.index + outcome.used : target, playing: replay.playing && !atEnd && !outcome.trade },
+            replay: { ...replay, clock: null, index: outcome.trade ? replay.index + outcome.used : target, playing: replay.playing && !atEnd && !outcome.trade },
           })
         },
         stepReplay: (n) => {
@@ -299,26 +365,61 @@ const useDesk = create(
       }
     },
     {
-      name: 'tradeforge-desk',
+      name: DESK_KEY,
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => safeStorage),
       partialize: (s) => ({
         userId: s.userId,
         acknowledged: s.acknowledged,
         symbol: s.symbol,
         timeframe: s.timeframe,
-        order: s.order?.mode === 'live' ? s.order : null,
-        cursor: s.order?.mode === 'live' ? s.cursor : null,
+        ...liveOrder(s),
       }),
       merge: (saved, current) => {
         const symbol = saved?.symbol ?? current.symbol
         const timeframe = TIMEFRAMES[saved?.timeframe] ? saved.timeframe : current.timeframe
         // Stay on the contract the position was opened in, even if the front month has rolled since.
         if (saved?.order?.contract) pinContract(saved.order.symbol, saved.order.contract)
-        return { ...current, ...saved, symbol, timeframe, ticket: freshTicket(symbol, null) }
+        return { ...current, ...saved, symbol, timeframe, ticket: freshTicket(symbol, null), ...reopenReplay(saved) }
       },
     },
   ),
 )
+
+useDesk.subscribe((s, before) => {
+  // Stamp changes to the live order, unless they came with a stamp from another tab.
+  const live = (order) => (order?.mode === 'live' ? order : null)
+  if (live(s.order) !== live(before.order) && s.changedAt === before.changedAt && !!s.replay === !!before.replay) {
+    if (live(before.order) && !s.order) unpinContract(before.order.symbol)
+    useDesk.setState({ changedAt: Math.max(Date.now(), before.changedAt + 1) })
+  }
+  if (s.replay !== before.replay || s.order !== before.order) {
+    try {
+      if (s.replay) {
+        const { source, contract, seconds, speed } = s.replay
+        sessionStorage.setItem(REPLAY_KEY, JSON.stringify({ userId: s.userId, symbol: s.symbol, timeframe: s.timeframe, order: s.order, source, contract, seconds, speed, clock: s.replayClock() }))
+      } else if (before.replay) sessionStorage.removeItem(REPLAY_KEY)
+    } catch { /* no session storage: a reload leaves replay */ }
+  }
+})
+
+if (typeof window !== 'undefined') {
+  // The live order is one order, whichever tab you look at it in.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== DESK_KEY || !e.newValue) return
+    let theirs
+    try { theirs = JSON.parse(e.newValue).state } catch { return }
+    const s = useDesk.getState()
+    if (!theirs || theirs.userId !== s.userId) return
+    const next = { order: theirs.order, cursor: theirs.cursor, changedAt: theirs.changedAt ?? 0 }
+    if (s.replay) {
+      if (next.changedAt > s.parked.changedAt) useDesk.setState({ parked: next })
+    } else if (next.changedAt > s.changedAt) {
+      if (next.order?.contract) pinContract(next.order.symbol, next.order.contract)
+      else if (s.order) unpinContract(s.order.symbol)
+      useDesk.setState({ ...next, ticket: next.order ? { ...s.ticket, side: null } : s.ticket, result: null })
+    }
+  })
+}
 
 export default useDesk

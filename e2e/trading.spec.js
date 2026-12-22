@@ -132,7 +132,7 @@ test('the ticket explains what is wrong instead of sending it', async ({ desk, p
   await expect(send).toBeDisabled()
   await ticket.getByRole('radio', { name: 'Market', exact: true }).click()
   await desk.fill(ticket, 'Contracts', 4)
-  await expect(ticket.getByRole('alert')).toHaveText('Prop 50K can hold 3 contracts at most.')
+  await expect(ticket.getByRole('alert')).toHaveText('Prop 50K can hold 3 at most.')
   await desk.fill(ticket, 'Contracts', 1)
   await ticket.getByLabel('Stop loss', { exact: true }).fill('')
   await expect(ticket.getByRole('alert')).toHaveText('Enter a stop loss.')
@@ -170,8 +170,8 @@ test('changing symbol or timeframe leaves a live trade alone', async ({ desk, ma
   await page.getByRole('radio', { name: '1h' }).click()
   await expect(desk.position).toBeVisible()
   await page.getByRole('button', { name: 'Change symbol' }).click()
-  await page.getByRole('dialog', { name: 'Change symbol' }).getByRole('button', { name: /^NQ / }).click()
-  await expect(page.locator('.side-panel')).toContainText('You’re long 1 ES.')
+  await page.getByRole('group', { name: 'Change symbol' }).getByRole('button', { name: /^NQ / }).click()
+  await expect(page.locator('.side-panel')).toContainText('You’re long 1 ES, $0')
   await expect(page.locator('.ticket-start')).toBeHidden()
   await market.bar(6000, 6021, 6000, 6020)
   await expect.poll(() => db.trades[0]).toMatchObject({ symbol: 'ES=F', exit: 6020, pnl: 1000 })
@@ -187,14 +187,14 @@ test('dragging the stop line on the chart moves the stop', async ({ desk, market
     if ((await page.locator('.chart').getAttribute('data-cursor')) === 'ns-resize') {
       await page.mouse.down()
       await page.mouse.move(box.x + 300, at + 1)
-      const label = await page.locator('.chart-drag').textContent()
-      if (label.startsWith('Stop')) y = at
+      const [label] = await page.locator('.chart-drag').allTextContents()
+      if (label?.startsWith('Stop')) y = at
       else await page.mouse.up()
     }
   }
   expect(y).not.toBeNull()
   await page.mouse.move(box.x + 300, y + 25, { steps: 4 })
-  await expect(page.locator('.chart-drag')).toContainText('Stop −$')
+  await expect(page.locator('.chart-drag')).toHaveText(/^Stop −\$[\d,.]+, 5,\d{3}\.(00|25|50|75)$/) // only prices that can trade
   await page.mouse.up()
   const moved = Number(await desk.position.getByLabel('Stop loss', { exact: true }).inputValue())
   expect(moved).toBeLessThan(5990)
@@ -226,7 +226,7 @@ test('NQ and paper accounts use their own point value and size limit', async ({ 
   await page.getByRole('button', { name: 'Switch account' }).click()
   await page.getByRole('button', { name: /^Paper/ }).click()
   await page.getByRole('button', { name: 'Change symbol' }).click()
-  await page.getByRole('dialog', { name: 'Change symbol' }).getByRole('button', { name: /^NQ / }).click()
+  await page.getByRole('group', { name: 'Change symbol' }).getByRole('button', { name: /^NQ / }).click()
   await desk.order({ contracts: 5, stop: 40, target: 80 })
   await expect(desk.position).toContainText('In at 24,000.00')
   await market.tick(6005)

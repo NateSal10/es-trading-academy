@@ -24,7 +24,7 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
   - `backtest/`: rule definitions, the runner, metrics and CSV.
   - `chart/`: price zones, the time axis and canvas layers for lightweight-charts.
   - `time.js`: all Eastern-time maths. `format.js`: all number formatting.
-- `src/store/index.js`: accounts, trades and settings. `desk.js`: the chart, ticket, live order and replay. `sync.js`: the only file that knows table names. `migrate.js`: reads data from older versions.
+- `src/store/index.js`: accounts, trades and settings. `desk.js`: the chart, ticket, live order and replay. `merge.js`: joins this device's changes with the cloud's. `sync.js`: the only file that knows table names. `migrate.js`: repairs saved data and reads older versions.
 - `src/components/`: one folder per page, plus `chart/` and `ui/`.
 - `api/yahoo.js`: Vercel function. `dev/yahoo-plugin.js` runs the same code in the Vite dev and preview servers.
 
@@ -33,17 +33,22 @@ Single-page React 19 app built with Vite. Three tabs (`dashboard`, `practice`, `
 **Money**
 - Balances are never stored as truth. Change trades, and let `summarize()` do the rest.
 - A trading day runs 6 PM to 5 PM ET. Use `tradingDay` / `tradingDayOf`, never `toISOString().slice(0, 10)`.
+- Breaking the drawdown limit, or the daily limit for that day, sticks even if the money is won back.
 - `pnl` and `r` always have the same sign. Show money with `signedMoney`, which uses a real minus sign.
 - Point values and tick sizes come from `src/lib/instruments.js`.
 
 **Fills**
 - Judged on 1-minute bars for live orders, whatever the chart shows. The bar an order was placed in only counts from that moment on (`cursorAt`, `barsSince`).
 - If one bar touches both the stop and the target, the stop wins. A bar that opens beyond a level fills at its open.
+- When one bar could have gone two ways, assume the worse one for the trader.
+- Pass the desk's whole quote (`useDeskPrices()`) to `submit`, `amend` and `closePosition`. Its `blocked` says why live prices can't be traded on.
+- A trade stays on the contract month and price source it was opened on (`samePrices`, `pinContract`).
 - A trailing stop only moves on what earlier bars did.
 - Replay shows finished candles only, and passes every skipped candle through the engine.
 
 **Saving**
-- Nothing is written to Supabase until that user's data has been read (`ready`). Failed saves stay in `dirty` and retry.
+- Every change goes through `change(touched, update)` in `store/index.js`, naming the records it touched. They stay in `pending` until a save succeeds.
+- A save always reads the cloud's copy first and lays only the pending records over it, so other tabs and devices aren't overwritten. A failed read never writes.
 - `loading` must be false before treating someone as signed out, or their unsaved work is cleared.
 - Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed.
 
@@ -66,7 +71,7 @@ Daily loss $1,000. Max drawdown $2,000, trailing from the highest balance. Targe
 
 ## Yearly upkeep
 
-`src/data/economicCalendar.js` holds release dates through 2027. Add the next year when the BLS and the Fed publish theirs.
+`src/data/economicCalendar.js` (release dates) and `src/data/exchangeHolidays.js` (CME closures) run through 2027. Add the next year when the BLS, the Fed and CME publish theirs.
 
 ## Deploy
 

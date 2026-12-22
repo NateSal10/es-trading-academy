@@ -68,7 +68,7 @@ export default function LinePlot({ points, start, lines = [], height = 240, step
           {near.map((l) => (
             <g key={l.label}>
               <line x1={left} x2={width - right} y1={Y(l.value)} y2={Y(l.value)} stroke={`var(--${l.tone})`} strokeWidth="1.5" strokeDasharray="5 4" />
-              <text x={width - right} className="plot-label" y={Y(l.value) + (near.some((o) => o !== l && o.value >= l.value && Y(l.value) - Y(o.value) < 20) ? 15 : -5)} textAnchor="end">{l.label} {money(l.value)}</text>
+              <text x={left + 6} className="plot-label" y={Y(l.value) + (near.some((o) => o !== l && o.value >= l.value && Y(l.value) - Y(o.value) < 20) ? 15 : -5)}>{l.label} {money(l.value)}</text>
             </g>
           ))}
           <path d={path} fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinejoin="round" />

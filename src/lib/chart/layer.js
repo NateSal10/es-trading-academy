@@ -50,7 +50,16 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
   ctx.font = FONT
   ctx.textBaseline = 'top'
 
-  let labelEnd = {}
+  // Labels take turns: one that would land on another, or under the readout along the top, is left out.
+  const taken = []
+  const write = (text, left, top) => {
+    const right = left + ctx.measureText(text).width
+    if (top < 26 || taken.some((t) => left < t.right + 4 && right + 4 > t.left && top < t.top + 13 && top + 13 > t.top)) return
+    taken.push({ left, right, top })
+    ctx.fillStyle = colors.ink2
+    ctx.fillText(text, left, top)
+  }
+
   for (const b of bands) {
     const left = Math.max(0, x(b.start))
     const right = Math.min(width, x(b.end))
@@ -67,13 +76,10 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     ctx.globalAlpha = 1
     const row = b.strip ? height - 20 : height - 36
     const w = ctx.measureText(b.label).width
-    if (right - left > w + 10 && left + 5 > (labelEnd[row] ?? -1)) {
-      ctx.fillStyle = colors.ink2
-      ctx.fillText(b.label, left + 5, row)
-      labelEnd[row] = left + 5 + w
-    }
+    if (right - left > w + 10) write(b.label, left + 5, row)
   }
 
+  const boxLabels = []
   for (const b of boxes) {
     const top = y(b.top)
     const bottom = y(b.bottom)
@@ -92,9 +98,7 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     if (b.outline) ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(right - left), Math.round(h))
     ctx.globalAlpha = 1
     if (b.label && (b.outline || h > 13) && right - left > ctx.measureText(b.label).width + 8) {
-      ctx.fillStyle = colors.ink2
-      if (b.outline) ctx.fillText(b.label, left + 2, top - 14)
-      else ctx.fillText(b.label, left + 5, top + 3)
+      boxLabels.unshift(b.outline ? [b.label, Math.max(4, left + 2), top - 14] : [b.label, Math.max(4, left + 5), top + 3])
     }
   }
 
@@ -113,10 +117,10 @@ export function paintZones(ctx, { width, height }, { x, y }, { bands = [], boxes
     ctx.stroke()
     ctx.setLineDash([])
     if (l.label && right - left > ctx.measureText(l.label).width + 8) {
-      ctx.fillStyle = colors.ink2
-      ctx.fillText(l.label, left + 5, at + 3)
+      write(l.label, left + 5, at + 3)
     }
   }
+  boxLabels.forEach((label) => write(...label)) // newest first
 }
 
 /** The person's own lines and boxes, on top of the candles: { drawings, preview, selected, colors }. */

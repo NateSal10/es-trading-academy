@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { CONDITIONS, makeCondition } from '../../lib/backtest/rules'
+import { CONDITIONS, makeCondition, ownExits, tidyPoints } from '../../lib/backtest/rules'
 import { money } from '../../lib/format'
 import { pointValue } from '../../lib/instruments'
 import { NumberField, Segmented, Select } from '../ui/fields'
@@ -53,7 +53,7 @@ export default function RuleBuilder({ rules, problems, onChange }) {
   const { conditions, direction } = rules
   const set = (patch) => onChange({ ...rules, ...patch })
   const edit = (id, patch) => set({ conditions: conditions.map((c) => (c.id === id ? { ...c, ...patch } : c)) })
-  const own = conditions.length > 0 && conditions.every((c) => c.type === 'break_retest')
+  const own = ownExits(rules)
   const worth = (points) => (points > 0 && rules.contracts > 0 ? money(points * pointValue(rules.symbol) * rules.contracts, { cents: false }) : ' ')
 
   return (
@@ -85,8 +85,8 @@ export default function RuleBuilder({ rules, problems, onChange }) {
         <Segmented label="Direction" value={direction} onChange={(d) => set({ direction: d })} options={pick(['LONG', 'Long'], ['SHORT', 'Short'], ['BOTH', 'Both'])} />
         {direction === 'BOTH' && <p className="hint">The rules above describe a long. Shorts use the mirror image, so “above” becomes “below”.</p>}
         <div className="rule-pair">
-          <NumberField label="Stop loss" value={rules.stop} onChange={(stop) => set({ stop })} step={1} min={0.25} unit="pts" hint={worth(rules.stop)} disabled={own} />
-          <NumberField label="Target" value={rules.target} onChange={(target) => set({ target })} step={1} min={0.25} unit="pts" hint={worth(rules.target)} disabled={own} />
+          <NumberField label="Stop loss" value={rules.stop} onChange={(stop) => set({ stop })} onCommit={(n) => set({ stop: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={worth(rules.stop)} disabled={own} />
+          <NumberField label="Target" value={rules.target} onChange={(target) => set({ target })} onCommit={(n) => set({ target: tidyPoints(n, rules.symbol) })} step={1} min={0.25} unit="pts" hint={worth(rules.target)} disabled={own} />
           <NumberField label="Contracts" value={rules.contracts} onChange={(contracts) => set({ contracts })} min={1} max={100} digits={0} />
           <NumberField label="Round-trip fee" value={rules.commission} onChange={(commission) => set({ commission })} step={0.5} min={0} unit="$" />
         </div>

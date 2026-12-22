@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { safeStorage } from './storage'
 
 /** Current unix time in seconds, refreshed every `ms`. */
 export function useNow(ms = 30000) {
@@ -44,3 +45,46 @@ export function isBusy(event) {
   if (document.querySelector('dialog[open]')) return true
   return !!event.target.closest?.('input, select, textarea, [contenteditable]')
 }
+
+/** Open the accounts dialog, optionally straight at resetting one of them. */
+export const manageAccounts = (reset) => window.dispatchEvent(new CustomEvent('manage-accounts', { detail: { reset: typeof reset === 'string' ? reset : null } }))
+
+export function useMedia(query) {
+  const subscribe = useCallback((l) => {
+    const media = window.matchMedia(query)
+    media.addEventListener('change', l)
+    return () => media.removeEventListener('change', l)
+  }, [query])
+  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches)
+}
+
+/** Bring something into view, gliding there unless the person has asked for less motion. */
+export function reveal(element, block = 'nearest') {
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  element?.scrollIntoView({ block, behavior: still ? 'auto' : 'smooth' })
+}
+
+// Whether the last thing pressed was a key. Used to put focus somewhere useful when the control that
+// had it goes away, without stealing it from people using a mouse or a finger.
+let keyboard = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', () => { keyboard = true }, true)
+  window.addEventListener('pointerdown', () => { keyboard = false }, true)
+}
+export function catchFocus(find) {
+  if (!keyboard) return
+  requestAnimationFrame(() => {
+    if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) find()?.focus()
+  })
+}
+
+// ── Single-key shortcuts, which can be turned off ────────────────────────────
+const KEYS = 'tradeforge-shortcuts'
+const watchers = new Set()
+let shortcuts = safeStorage.getItem(KEYS) !== 'off'
+export const setShortcuts = (on) => {
+  shortcuts = on
+  safeStorage.setItem(KEYS, on ? 'on' : 'off')
+  watchers.forEach((l) => l())
+}
+export const useShortcutsOn = () => useSyncExternalStore((l) => { watchers.add(l); return () => watchers.delete(l) }, () => shortcuts)
