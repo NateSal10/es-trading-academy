@@ -210,7 +210,7 @@ test('daily loss limit steps in, and can be overridden', async ({ desk, market, 
   await desk.result.getByRole('button', { name: 'New order' }).click()
   await expect(page.getByRole('alert')).toContainText('Daily loss limit reached')
   await expect(page.locator('.ticket-start')).toBeHidden()
-  await page.getByRole('button', { name: 'Keep practising anyway' }).click()
+  await page.getByRole('button', { name: 'Keep practicing anyway' }).click()
   await expect(page.locator('.ticket-start')).toBeVisible()
 })
 

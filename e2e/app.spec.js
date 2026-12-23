@@ -182,9 +182,30 @@ test.describe('saving', () => {
 
 test.describe('signed out', () => {
   test.use({ signedIn: false })
+  const auth = (page) => page.locator('.auth')
+  const toSignIn = (page) => page.locator('.auth-links').getByRole('button', { name: 'Sign in' }).click()
+
+  test('someone new is told what this is and can join', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Practice trading futures without risking money')
+    await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible()
+    await expect(page.locator('.auth-tour img')).toHaveJSProperty('complete', true)
+    expect(await page.locator('.auth-tour img').evaluate((i) => i.naturalWidth)).toBeGreaterThan(0)
+    await expect(page.getByRole('link', { name: 'Terms', exact: true })).toHaveAttribute('href', '/terms.html')
+    db.auth.signup = { json: session() } // a project that doesn't ask people to confirm their address
+    await page.getByLabel('Email').fill(USER.email)
+    await page.getByLabel('Password', { exact: true }).fill('short')
+    await page.getByRole('button', { name: 'Create account' }).click()
+    expect(await page.getByLabel('Password', { exact: true }).evaluate((i) => i.validity.tooShort)).toBe(true)
+    await page.getByLabel('Password', { exact: true }).fill('longenough')
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByTestId('balance')).toHaveText('$50,000')
+    await expect.poll(() => db.workspace?.accounts.length).toBe(2)
+  })
 
   test('sign in, with a clear message when it fails', async ({ desk, db, page }) => {
     await desk.open('dashboard')
+    await toSignIn(page)
     db.auth.token = { status: 400, json: { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' } }
     await page.getByLabel('Email').fill(USER.email)
     await page.getByLabel('Password', { exact: true }).fill('wrong')
@@ -193,7 +214,7 @@ test.describe('signed out', () => {
     await expect(page.getByRole('alert')).toHaveText('That email and password don’t match.')
     db.auth.token = { status: 504, json: { msg: 'Processing this request timed out' } }
     await go.click()
-    await expect(page.locator('.auth').getByRole('alert')).toContainText('The sign-in service is having trouble (error 504)')
+    await expect(auth(page).getByRole('alert')).toContainText('The sign-in service is having trouble (error 504)')
     db.auth.token = { json: session() }
     await go.click()
     await expect(page.getByTestId('balance')).toHaveText('$50,000')
@@ -201,24 +222,82 @@ test.describe('signed out', () => {
 
   test('sign up and forgotten password say what happens next', async ({ desk, db, page }) => {
     await desk.open('dashboard')
+    let resent = 0
     db.auth.signup = { json: { ...USER, identities: [] } }
+    db.auth.resend = () => { resent++; return { json: {} } }
     db.auth.recover = { json: {} }
-    await page.getByRole('button', { name: 'Create an account' }).click()
     await page.getByLabel('Email').fill(USER.email)
     await page.getByLabel('Password', { exact: true }).fill('longenough')
     await page.getByRole('button', { name: 'Create account' }).click()
-    await expect(page.locator('.auth').getByRole('status')).toContainText('Check trader@example.com')
-    await page.getByRole('button', { name: 'Back to sign in' }).click()
+    await expect(auth(page).getByRole('status')).toContainText('We’ve sent a link to trader@example.com')
+    const again = page.getByRole('button', { name: /^Send it again/ })
+    await expect(again).toBeDisabled()
+    await page.clock.runFor(62000)
+    await again.click()
+    await expect.poll(() => resent).toBe(1)
+    await expect(again).toBeDisabled()
+    await page.getByRole('button', { name: 'Use a different email' }).click()
+    await expect(page.getByLabel('Email')).toHaveValue(USER.email)
+    await toSignIn(page)
     await page.getByRole('button', { name: 'Forgot password?' }).click()
     await page.getByRole('button', { name: 'Send reset link' }).click()
-    await expect(page.locator('.auth').getByRole('status')).toContainText('a reset link is on its way')
+    await expect(auth(page).getByRole('status')).toContainText('a reset link is on its way')
+  })
+
+  test('an unconfirmed address can ask for its link again', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    await toSignIn(page)
+    db.auth.token = { status: 400, json: { code: 'email_not_confirmed', error_code: 'email_not_confirmed', msg: 'Email not confirmed' } }
+    db.auth.resend = { json: {} }
+    await page.getByLabel('Email').fill(USER.email)
+    await page.getByLabel('Password', { exact: true }).fill('longenough')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(auth(page).getByRole('alert')).toContainText('Confirm your email first')
+    await page.getByRole('button', { name: 'Send the link again' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+  })
+
+  test('says so when no more email can be sent', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    db.auth.signup = { status: 429, json: { code: 'over_email_send_rate_limit', error_code: 'over_email_send_rate_limit', msg: 'email rate limit exceeded' } }
+    await page.getByLabel('Email').fill(USER.email)
+    await page.getByLabel('Password', { exact: true }).fill('longenough')
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(auth(page).getByRole('alert')).toContainText('Continue with Google instead')
+  })
+
+  test.describe('inside TikTok', () => {
+    test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22B83 musical_ly_37.2.0 BytedanceWebview/d8a21c6', viewport: { width: 390, height: 664 }, permissions: ['clipboard-read', 'clipboard-write'] })
+    test('Google isn’t offered, and email still works', async ({ desk, db, page }) => {
+      await desk.open('dashboard')
+      await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
+      await expect(page.getByText('Google sign-in doesn’t work inside TikTok')).toBeVisible()
+      await page.getByRole('button', { name: 'Copy link' }).click()
+      await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL(page.url()).origin)
+      db.auth.signup = { json: session() }
+      await page.getByLabel('Email').fill(USER.email)
+      await page.getByLabel('Password', { exact: true }).fill('longenough')
+      await page.getByRole('button', { name: 'Create account' }).click()
+      await expect(page.getByTestId('balance')).toHaveText('$50,000')
+    })
+  })
+
+  test('terms, privacy and a missing page can be read by anyone', async ({ page }) => {
+    for (const [path, heading] of [['terms', 'Terms of use'], ['privacy', 'Privacy policy'], ['404', 'There’s nothing here']]) {
+      await page.goto(`/${path}.html`)
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading)
+      expect(await page.content()).not.toContain('<!--contact-->')
+    }
+    await page.getByRole('link', { name: 'Go to TradeForge' }).click()
+    await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible()
   })
 
   test('a reset link asks for a new password before anything else', async ({ desk, page }) => {
     const s = session()
     await page.goto(`/#access_token=${s.access_token}&refresh_token=r&expires_in=2592000&expires_at=${s.expires_at}&token_type=bearer&type=recovery`)
     await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
-    await page.getByLabel('New password').fill('brand-new-one')
+    await page.getByRole('textbox', { name: 'New password' }).fill('brand-new-one')
     await page.getByRole('button', { name: 'Save password' }).click()
     await expect(balance(page)).toBeVisible()
     expect(desk).toBeTruthy()
@@ -284,4 +363,76 @@ test('nothing scrolls sideways on a phone with text at twice the size', async ({
   await desk.open()
   await desk.order({ contracts: 2 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth), 'with a position on').toBeLessThanOrEqual(390)
+})
+
+test.describe('your profile', () => {
+  const open = async (page, row) => {
+    await menu(page).click()
+    await page.getByRole('button', { name: 'Your profile' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Your profile' })
+    await dialog.getByRole('button', { name: row }).click()
+    return dialog
+  }
+
+  test('changing the password needs the current one', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    const dialog = await open(page, 'Change password')
+    const changes = []
+    db.auth.user = (request) => { if (request.method() === 'PUT') changes.push(request.postDataJSON().password); return { json: USER } }
+    db.auth.token = { status: 400, json: { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' } }
+    await dialog.getByLabel('Current password').fill('not-this-one')
+    await dialog.getByLabel('New password').fill('brand-new-one')
+    await dialog.getByRole('button', { name: 'Save password' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText('That isn’t your current password.')
+    expect(changes).toEqual([])
+    db.auth.token = { json: session() }
+    await dialog.getByRole('button', { name: 'Save password' }).click()
+    await expect(page.getByText('Password changed. Any other devices have been signed out.')).toBeVisible()
+    expect(changes).toEqual(['brand-new-one'])
+    await expect(dialog.getByLabel('Current password')).toHaveValue('')
+  })
+
+  test('everything can be downloaded', async ({ desk, db, page }) => {
+    save(db, [trade(1, 1000, '2026-12-17T15:00:00Z')])
+    await desk.open('dashboard')
+    await expect(page.getByTestId('balance')).toHaveText('$51,000')
+    const dialog = await open(page, 'Download your data')
+    const [file] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download', exact: true }).click()])
+    expect(file.suggestedFilename()).toBe('tradeforge-2026-12-22.json')
+    const chunks = []
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk)
+    const data = JSON.parse(Buffer.concat(chunks))
+    expect(data).toMatchObject({ email: USER.email, trades: [{ id: 't1', pnl: 1000 }] })
+    expect(data.accounts).toHaveLength(2)
+  })
+
+  test('deleting the account takes everything with it, here and in the cloud', async ({ desk, db, page }) => {
+    save(db, [trade(1, 1000, '2026-12-17T15:00:00Z')])
+    await desk.open('dashboard')
+    await expect(page.getByTestId('balance')).toHaveText('$51,000')
+    const dialog = await open(page, 'Delete your account')
+    const go = dialog.getByRole('button', { name: 'Delete everything' })
+    await expect(dialog).toContainText('1 trade')
+    await expect(go).toBeDisabled()
+    await dialog.getByLabel(/^Type/).fill('someone@else.com')
+    await expect(go).toBeDisabled()
+
+    // If the server can't do it, nothing is lost and it says so.
+    db.functions = []
+    await dialog.getByLabel(/^Type/).fill(USER.email)
+    await go.click()
+    await expect(dialog.getByRole('alert')).toContainText('nothing has changed')
+    expect(db.trades).toHaveLength(1)
+
+    db.functions = ['delete_my_account']
+    await go.click()
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByText('Your account and everything in it has been deleted.')).toBeVisible()
+    await page.clock.fastForward(20000)
+    expect(db.tables).toEqual({ user_settings: null, accounts: null, paper_accounts: null })
+    const left = await page.evaluate(() => JSON.stringify({ ...localStorage }))
+    expect(left).not.toContain('t1')
+    expect(left).not.toContain('trader@example.com')
+    expect(left).not.toContain('11111111-1111')
+  })
 })

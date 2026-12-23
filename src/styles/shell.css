@@ -64,3 +64,9 @@
   .tabs { position: static; order: 5; width: 100%; padding-bottom: 0; }
   .tabs a { height: 2.5rem; }
 }
+
+.profile-email { overflow-wrap: anywhere; margin-top: -8px; color: var(--ink-2); }
+.profile-rows { display: grid; gap: 4px; }
+.profile-rows form { display: grid; gap: 14px; }
+.profile-rows .disclosure-body { display: grid; gap: 14px; padding: 2px 0 18px; }
+.profile-links a { color: inherit; margin-right: 18px; display: inline-block; min-height: 24px; }

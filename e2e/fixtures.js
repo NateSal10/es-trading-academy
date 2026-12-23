@@ -83,6 +83,8 @@ class Database {
     this.writes = []
     this.failing = false
     this.auth = {}
+    this.functions = ['delete_my_account']
+    this.calls = []
   }
 
   get trades() { return this.tables.paper_accounts?.trades ?? [] }
@@ -148,7 +150,7 @@ export const test = base.extend({
   errors: async ({ page }, use) => {
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
-    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|Saving failed|Loading saved data failed/.test(m.text())) errors.push(m.text()) })
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|Saving failed|Loading saved data failed|Deleting the account failed/.test(m.text())) errors.push(m.text()) })
     await use(errors)
   },
   page: async ({ page, signedIn }, use) => {
@@ -172,6 +174,12 @@ export const test = base.extend({
     await page.context().route('https://e2e.supabase.co/rest/v1/**', async (route) => {
       const request = route.request()
       const table = new URL(request.url()).pathname.split('/').pop()
+      if (request.url().includes('/rpc/')) {
+        db.calls.push(table)
+        if (db.failing || !db.functions.includes(table)) return route.fulfill({ status: 404, json: { code: 'PGRST202', message: `Could not find the function public.${table}` } })
+        db.tables = { user_settings: null, accounts: null, paper_accounts: null }
+        return route.fulfill({ status: 204, body: '' })
+      }
       if (db.failing) return route.fulfill({ status: 500, json: { message: 'down' } })
       if (request.method() === 'GET') return route.fulfill({ json: db.tables[table] ? [db.tables[table]] : [] })
       const row = request.postDataJSON()

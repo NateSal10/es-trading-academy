@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import '../../styles/auth.css'
 import { linkError, supabase } from '../../lib/supabase'
-import { catchFocus } from '../../lib/hooks'
+import { catchFocus, useNow } from '../../lib/hooks'
+import { inAppBrowser, isReturning } from '../../lib/browser'
+import { useTheme } from '../../lib/theme'
 import { Mark } from '../ui/Icon'
+import { explain } from './explain'
 
 const TEXT = {
   signin: { title: 'Sign in', button: 'Sign in', busy: 'Signing in…' },
@@ -11,50 +14,51 @@ const TEXT = {
   recover: { title: 'Choose a new password', button: 'Save password', busy: 'Saving…' },
 }
 
-/** Say what actually went wrong, in words that help. */
-function explain(error) {
-  const message = error?.message ?? ''
-  if (/invalid login credentials/i.test(message)) return 'That email and password don’t match.'
-  if (/email not confirmed/i.test(message)) return 'Confirm your email first. The link is in your inbox.'
-  if (/already registered/i.test(message)) return 'There’s already an account with that email. Try signing in.'
-  if (/different from the old/i.test(message)) return 'Choose a password you haven’t used here before.'
-  if (/rate limit|too many|only request this after/i.test(message) || error?.status === 429) return 'Too many tries. Wait a minute, then try again.'
-  // It answered, but something behind it is down, so the connection here isn't the problem.
-  if (error?.status >= 500) return `The sign-in service is having trouble (error ${error.status}). Wait a minute, then try again.`
-  if (/fetch|network/i.test(message) || error?.name === 'AuthRetryableFetchError') return 'Couldn’t reach the server. Check your connection and try again.'
-  return message || 'That didn’t work. Try again.'
-}
+const app = inAppBrowser(navigator.userAgent, !!navigator.standalone)
+const RESEND = 60 // seconds before Supabase will send the same person another email
 
 export default function AuthPage({ recovering, onRecovered }) {
-  const [chosen, setMode] = useState('signin')
+  const [chosen, setMode] = useState(() => (linkError || isReturning() ? 'signin' : 'signup'))
   const mode = recovering ? 'recover' : chosen
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(linkError)
-  const [message, setMessage] = useState(null)
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  const [sent, setSent] = useState(null) // { kind, at } once an email is on its way
   const text = TEXT[mode]
-  const go = (next) => { setMode(next); setError(null); setMessage(null); catchFocus(() => document.querySelector('.auth-form input')) }
+  const focusForm = () => catchFocus(() => document.querySelector('.auth-form input'))
+  const go = (next) => { setMode(next); setError(null); setUnconfirmed(false); setSent(null); focusForm() }
 
+  // Coming back from Google with the back button brings the page back as it was left, still busy.
+  useEffect(() => {
+    const back = (e) => { if (e.persisted) setBusy(false) }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [])
+
+  const home = window.location.origin
+  const mail = {
+    signup: () => supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: home } }),
+    forgot: () => supabase.auth.resetPasswordForEmail(email, { redirectTo: home }),
+  }
+  const send = async (kind, action = mail[kind]) => {
+    const result = await action()
+    // No session means the address has to be confirmed first.
+    if (!result.error && !result.data?.session) { setUnconfirmed(false); setSent({ kind, at: Date.now() }) }
+    return result
+  }
   const actions = {
     signin: () => supabase.auth.signInWithPassword({ email, password }),
-    signup: async () => {
-      const result = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } })
-      if (!result.error && !result.data.session) {
-        // Supabase answers the same way for an address that already has an account, by design.
-        setMessage(`Check ${email} for a link to finish. If you already have an account, sign in instead.`)
-      }
-      return result
-    },
-    forgot: async () => {
-      const result = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
-      if (!result.error) setMessage(`If ${email} has an account, a reset link is on its way.`)
-      return result
-    },
+    signup: () => send('signup', () => supabase.auth.signUp({ email, password, options: { emailRedirectTo: home } })),
+    forgot: () => send('forgot'),
     recover: async () => {
       const result = await supabase.auth.updateUser({ password })
-      if (!result.error) onRecovered()
+      if (result.error) return result
+      // Whoever else knew the old password is signed out with it.
+      await supabase.auth.signOut({ scope: 'others' }).catch(() => {})
+      onRecovered()
       return result
     },
   }
@@ -62,66 +66,140 @@ export default function AuthPage({ recovering, onRecovered }) {
   const run = async (action) => {
     setBusy(true)
     setError(null)
-    setMessage(null)
     try {
       const { error: failure } = await action()
-      if (failure) setError(explain(failure))
+      if (failure) {
+        setError(explain(failure, !app))
+        setUnconfirmed(failure.code === 'email_not_confirmed' || /email not confirmed/i.test(failure.message))
+      }
     } catch (failure) {
-      setError(explain(failure))
+      setError(explain(failure, !app))
     } finally {
       setBusy(false)
     }
   }
 
   const creating = mode === 'signup' || mode === 'recover'
-  return (
-    <div className="auth">
-      <main className="auth-form">
-        <div className="brand"><Mark size={24} /><span>TradeForge</span></div>
-        <div className="auth-inner">
-          <div>
-            <h1>{message ? 'Check your email' : text.title}</h1>
-            {!message && mode !== 'recover' && mode !== 'forgot' && <p className="quiet">Practise trading index futures on real charts, without real money.</p>}
-          </div>
-          <div role="status">{message && <p className="auth-done">{message}</p>}</div>
-          {!message && (
-            <>
-              <form onSubmit={(e) => { e.preventDefault(); run(actions[mode]) }}>
-                {mode !== 'recover' && (
-                  <div className="field">
-                    <label htmlFor="email">Email</label>
-                    <input id="email" className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value.trim())} />
-                  </div>
-                )}
-                {mode !== 'forgot' && (
-                  <div className="field">
-                    <div className="auth-label">
-                      <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
-                      <button type="button" className="link small" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
-                    </div>
-                    <input
-                      id="password" className="input" type={visible ? 'text' : 'password'} required minLength={creating ? 8 : undefined}
-                      autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={creating ? 'password-hint' : undefined}
-                    />
-                    {creating && <span className="hint" id="password-hint">At least 8 characters.</span>}
-                  </div>
-                )}
-                {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
-                <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? text.busy : text.button}</button>
-              </form>
-              {(mode === 'signin' || mode === 'signup') && (
-                <button type="button" className="btn btn-wide" disabled={busy} onClick={() => run(() => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }))}>
+  const joining = mode === 'signin' || mode === 'signup'
+  const form = (
+    <section className="auth-form" aria-label={sent ? 'Check your email' : text.title}>
+      <h2>{sent ? 'Check your email' : text.title}</h2>
+      <div role="status">{sent && <p>{sent.kind === 'signup' ? <>We’ve sent a link to <b>{email}</b>. Open it to finish signing up.</> : <>If <b>{email}</b> has an account, a reset link is on its way.</>}</p>}</div>
+      {sent
+        ? <Sent sent={sent} busy={busy} error={error} onResend={() => run(() => send(sent.kind))} onChange={() => { setSent(null); setError(null); focusForm() }} />
+        : (
+          <>
+            {joining && (app
+              ? <InApp app={app} />
+              : (
+                <button type="button" className="btn btn-wide" disabled={busy} onClick={() => run(() => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: home } }))}>
                   Continue with Google
                 </button>
+              ))}
+            {joining && !app && <p className="auth-or quiet small">or use your email</p>}
+            <form onSubmit={(e) => { e.preventDefault(); run(actions[mode]) }}>
+              {mode !== 'recover' && (
+                <div className="field">
+                  <label htmlFor="email">Email</label>
+                  <input id="email" className="input" type="email" required maxLength={254} autoComplete="email" autoCapitalize="none" spellCheck="false" value={email} onChange={(e) => setEmail(e.target.value.trim())} />
+                </div>
               )}
-            </>
-          )}
-          <div className="auth-links">
-            {mode === 'signin' && <><button type="button" className="link" onClick={() => go('signup')}>Create an account</button><button type="button" className="link" onClick={() => go('forgot')}>Forgot password?</button></>}
-            {(mode === 'signup' || mode === 'forgot') && <button type="button" className="link" onClick={() => go('signin')}>Back to sign in</button>}
-          </div>
-        </div>
-      </main>
+              {mode !== 'forgot' && (
+                <div className="field">
+                  <div className="auth-label">
+                    <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
+                    <button type="button" className="link small" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
+                  </div>
+                  <input
+                    id="password" className="input" type={visible ? 'text' : 'password'} required minLength={creating ? 8 : undefined} maxLength={72} autoCapitalize="none" spellCheck="false"
+                    autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={creating ? 'password-hint' : undefined}
+                  />
+                  {creating && <span className="hint" id="password-hint">At least 8 characters.</span>}
+                </div>
+              )}
+              {error && (
+                <div className="notice" data-tone="down" role="alert">
+                  <p>{error}</p>
+                  {unconfirmed && <button type="button" className="btn btn-small" disabled={busy} onClick={() => run(() => send('signup'))}>Send the link again</button>}
+                </div>
+              )}
+              <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? text.busy : text.button}</button>
+              {mode === 'signup' && <p className="hint">By creating an account you agree to the <a href="/terms.html">terms</a> and <a href="/privacy.html">privacy policy</a>, and confirm you’re at least 13.</p>}
+            </form>
+          </>
+        )}
+      <p className="auth-links">
+        {mode === 'signin' && <><button type="button" className="link" onClick={() => go('signup')}>Create an account</button><button type="button" className="link" onClick={() => go('forgot')}>Forgot password?</button></>}
+        {mode === 'signup' && <span>Already have an account? <button type="button" className="link" onClick={() => go('signin')}>Sign in</button></span>}
+        {mode === 'forgot' && <button type="button" className="link" onClick={() => go('signin')}>Back to sign in</button>}
+      </p>
+    </section>
+  )
+
+  return (
+    <div className="auth">
+      <header className="brand"><Mark size={24} /><span>TradeForge</span></header>
+      {mode === 'recover'
+        ? <main className="auth-alone"><h1 className="sr-only">TradeForge</h1>{form}</main>
+        : (
+          <main className="auth-main">
+            <div className="auth-lead">
+              <h1>Practice trading futures without risking money</h1>
+              <p>Real ES and NQ charts, a pretend $50,000 prop account, and the loss limits that would close a real one.</p>
+            </div>
+            {form}
+            <Tour />
+          </main>
+        )}
+      <footer className="auth-foot small quiet">
+        <p>TradeForge is a simulator. It never places real trades, isn’t financial advice, and isn’t connected to any broker, exchange or prop firm.</p>
+        <p><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></p>
+      </footer>
+    </div>
+  )
+}
+
+/** Waiting for an email: what to do if it doesn't turn up. */
+function Sent({ sent, busy, error, onResend, onChange }) {
+  const wait = Math.max(0, Math.ceil(RESEND - (useNow(1000) - sent.at / 1000)))
+  return (
+    <>
+      <p className="quiet">It can take a minute, and sometimes lands in spam.{sent.kind === 'signup' && ' If you already have an account, sign in instead.'}</p>
+      {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
+      <button type="button" className="btn btn-wide num" disabled={busy || wait > 0} onClick={onResend}>{wait > 0 ? `Send it again in ${Math.min(wait, RESEND)}s` : 'Send it again'}</button>
+      <button type="button" className="link auth-change" onClick={onChange}>Use a different email</button>
+    </>
+  )
+}
+
+/** Google won't sign anyone in from a browser built into another app, so offer a way out of it. */
+function InApp({ app: name }) {
+  const [copied, setCopied] = useState(null)
+  const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(window.location.origin)).then(() => setCopied(true), () => setCopied(false))
+  return (
+    <div className="notice">
+      <p>Google sign-in doesn’t work inside {name}. Use your email below, or copy the link and open it in Safari or Chrome.</p>
+      <button type="button" className="btn btn-small" onClick={copy}>{copied ? 'Link copied' : 'Copy link'}</button>
+      {copied === false && <p className="auth-address">{window.location.host}</p>}
+    </div>
+  )
+}
+
+const POINTS = [
+  ['Stops and targets', 'Market, limit and stop orders on ES, NQ and most US stocks. Prices run about 10 minutes behind.'],
+  ['Replay missed days', 'Go back to an earlier session and trade it candle by candle, as if it were happening now.'],
+  ['Limits you can see', 'What you can still lose today, and what’s left to reach the target, after every trade.'],
+]
+
+function Tour() {
+  const theme = useTheme()
+  return (
+    <div className="auth-tour">
+      <picture>
+        <source media="(max-width: 56em)" srcSet={`/tour-phone-${theme}.webp`} width="780" height="1328" />
+        <img src={`/tour-${theme}.webp`} width="1400" height="875" alt="The practice page: a one-minute ES chart with an open trade, its stop and target drawn on it, and the profit so far." />
+      </picture>
+      <ul>{POINTS.map(([title, body]) => <li key={title}><h3>{title}</h3><p className="quiet">{body}</p></li>)}</ul>
     </div>
   )
 }

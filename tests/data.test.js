@@ -10,7 +10,9 @@ const { default: useDesk } = await import('../src/store/desk')
 const { parseYahoo } = await import('../src/lib/feed/candles')
 const { etToUnix } = await import('../src/lib/time')
 const { withLatest } = await import('../src/lib/feed/live')
-const { default: proxy, upstreamUrl } = await import('../api/yahoo')
+const { default: proxy, tooMany, upstreamPath } = await import('../api/yahoo')
+const { inAppBrowser } = await import('../src/lib/browser')
+const { explain } = await import('../src/components/auth/explain')
 
 const prop = makeAccount({ id: 'default-prop', name: 'Prop', type: 'prop', startingBalance: 50000 })
 const trade = (id, pnl, date, more) => ({ id, pnl, date, r: Math.sign(pnl), accountId: 'default-prop', ...more })
@@ -210,20 +212,87 @@ describe('daily candles', () => {
 })
 
 describe('price proxy', () => {
+  const query = '?interval=1m&range=5d'
+  const reply = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = b } })
+  const call = async (request, answers = []) => {
+    const asked = []
+    const real = globalThis.fetch
+    globalThis.fetch = async (url) => { asked.push(url); const next = answers.shift(); if (!next) throw new Error('down'); return new Response(next[1] ?? '{}', { status: next[0] }) }
+    const res = reply()
+    try { await proxy({ method: 'GET', headers: {}, url: `/api/yahoo/v8/finance/chart/ES%3DF${query}`, ...request }, res) } finally { globalThis.fetch = real }
+    return { res, asked }
+  }
+
   it('passes chart requests on and refuses anything else', () => {
-    const query = '?interval=1m&range=5d'
-    expect(upstreamUrl(`/api/yahoo/v8/finance/chart/ES%3DF${query}`)).toMatch(/^https:\/\/query1\.finance\.yahoo\.com\/v8\/finance\/chart\/ES%3DF\?interval=1m&range=5d$/)
+    expect(upstreamPath(`/api/yahoo/v8/finance/chart/ES%3DF${query}`)).toBe('/v8/finance/chart/ES%3DF?interval=1m&range=5d')
+    expect(upstreamPath(`/api/yahoo/v8/finance/chart/ES%3DF${query}&includePrePost=true`)).toBe('/v8/finance/chart/ES%3DF?interval=1m&range=5d&includePrePost=true')
     for (const bad of ['/api/yahoo/v7/finance/quote', `/api/yahoo/v8/finance/chart/..%2F..%2Fx${query}`, '/api/yahoo/v8/finance/chart/ES=F?interval=1s&range=5d', `/api/yahoo//${query}`, `/api/yahoo/%zz${query}`]) {
-      expect(upstreamUrl(bad), bad).toBeNull()
+      expect(upstreamPath(bad), bad).toBeNull()
     }
   })
-  it('can only ever call Yahoo', () => {
-    expect(upstreamUrl('/api/yahoo//evil.com/v8/finance/chart/ES=F?interval=1m&range=5d')).toMatch(/^https:\/\/query1\.finance\.yahoo\.com\//)
+  it('refuses made-up extras, which would get past the cache, but not the one Vercel adds', () => {
+    expect(upstreamPath(`/api/yahoo/v8/finance/chart/ES%3DF${query}&x=1`)).toBeNull()
+    expect(upstreamPath(`/api/yahoo/v8/finance/chart/ES%3DF${query}&1=v8%2Ffinance%2Fchart%2FES%3DF`)).not.toBeNull()
   })
-  it('answers 400 without calling Yahoo', async () => {
-    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = b } }
-    await proxy({ method: 'GET', url: '/api/yahoo/nope' }, res)
-    expect(res.statusCode).toBe(400)
-    expect(res.headers['Cache-Control']).toBe('no-store')
+  it('can only ever call Yahoo', async () => {
+    const { asked } = await call({ url: `/api/yahoo//evil.com/v8/finance/chart/ES=F${query}` }, [[200]])
+    for (const url of asked) expect(url).toMatch(/^https:\/\/query[12]\.finance\.yahoo\.com\/v8\/finance\/chart\//)
+  })
+  it('answers 400 and 405 without calling Yahoo', async () => {
+    const bad = await call({ url: '/api/yahoo/nope' })
+    expect(bad.res).toMatchObject({ statusCode: 400, headers: { 'Cache-Control': 'no-store' } })
+    const post = await call({ method: 'POST' })
+    expect(post.res.statusCode).toBe(405)
+    expect([...bad.asked, ...post.asked]).toEqual([])
+  })
+  it('tries the second host when the first is down, busy or unreadable', async () => {
+    for (const first of [null, [429, 'Too Many Requests'], [503], [200, '<html>']]) {
+      const { res, asked } = await call({}, [first, [200, '{"chart":1}']])
+      expect(res).toMatchObject({ statusCode: 200, body: '{"chart":1}' })
+      expect(asked.map((url) => url.slice(8, 14))).toEqual(['query1', 'query2'])
+    }
+  })
+  it('never caches or passes on a failure, but remembers a ticker that doesn’t exist', async () => {
+    const down = await call({}, [[500, '{"secret":1}'], [500, '{"secret":1}']])
+    expect(down.res).toMatchObject({ statusCode: 502, headers: { 'Cache-Control': 'no-store' } })
+    expect(down.res.body).not.toContain('secret')
+    const missing = await call({}, [[404, '{}']])
+    expect(missing.res.statusCode).toBe(404)
+    expect(missing.res.headers['Cache-Control']).toContain('s-maxage=300')
+  })
+  it('stops one visitor asking without end, and nobody else', () => {
+    const now = 1e12
+    for (let i = 0; i < 300; i++) expect(tooMany('a', now)).toBe(false)
+    expect(tooMany('a', now)).toBe(true)
+    expect(tooMany('b', now)).toBe(false)
+    expect(tooMany('a', now + 60000)).toBe(false)
+  })
+})
+
+describe('sign-up', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)'
+  it('knows a browser built into another app, where Google won’t sign anyone in', () => {
+    expect(inAppBrowser(`${IPHONE} Mobile/22B83 musical_ly_37.2.0 BytedanceWebview/d8a21c6`)).toBe('TikTok')
+    expect(inAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 trill_370200 BytedanceWebview/d8a21c6')).toBe('TikTok')
+    expect(inAppBrowser(`${IPHONE} Mobile/22B83 Instagram 350.0.0`)).toBe('Instagram')
+    expect(inAppBrowser(`${IPHONE} Mobile/22B83 [FBAN/FBIOS;FBAV/480.0]`)).toBe('Facebook')
+    expect(inAppBrowser(`${IPHONE} Mobile/22B83`)).toBe('this app')
+    expect(inAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36')).toBe('this app')
+  })
+  it('leaves real browsers alone', () => {
+    for (const agent of [
+      `${IPHONE} Version/18.1 Mobile/15E148 Safari/604.1`, `${IPHONE} CriOS/131.0.0.0 Mobile/15E148 Safari/604.1`, `${IPHONE} FxiOS/133.0 Mobile/15E148 Safari/605.1.15`,
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+    ]) expect(inAppBrowser(agent), agent).toBeNull()
+    expect(inAppBrowser(`${IPHONE} Mobile/15E148`, true)).toBeNull() // saved to the home screen
+  })
+  it('tells a full mail service from someone in a hurry', () => {
+    expect(explain({ status: 429, code: 'over_email_send_rate_limit', message: 'email rate limit exceeded' })).toContain('Continue with Google instead')
+    expect(explain({ status: 429, code: 'over_email_send_rate_limit', message: 'email rate limit exceeded' }, false)).toContain('Safari or Chrome')
+    expect(explain({ status: 429, code: 'over_email_send_rate_limit', message: 'For security purposes, you can only request this after 41 seconds.' })).toContain('Wait a minute')
+    expect(explain({ status: 400, code: 'email_address_not_authorized', message: 'Email address "a@b.c" cannot be used as it is not authorized' })).toContain('couldn’t send an email to that address')
+    expect(explain({ status: 500, message: 'Error sending confirmation email' })).toContain('couldn’t send an email')
   })
 })

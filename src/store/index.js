@@ -277,6 +277,14 @@ const useStore = create(
           set({ user: null, ready: false, saveState: 'idle', loadError: false })
         },
 
+        /** They deleted their account: leave nothing of theirs on this device, saved or not. */
+        forget: () => {
+          clearTimeout(timer)
+          const { owner, user } = get()
+          for (const id of [owner, user]) if (id) safeStorage.removeItem(parkingSpot(id))
+          set({ ...freshData(), owner: null, user: null, legacy: null, ready: false, pending: noPending(), settled: noPending(), saveState: 'idle', loadError: false })
+        },
+
         // ── Accounts ──────────────────────────────────────────────────────
         selectAccount: (id) => change({ settings: ['activeAccountId'] }, { activeAccountId: id }),
         createAccount: ({ name, type, startingBalance, rules }) => {

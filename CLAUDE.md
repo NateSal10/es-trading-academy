@@ -26,6 +26,8 @@ Single-page React 19 app built with Vite. Two tabs (`dashboard`, `practice`) kep
 - `src/store/index.js`: accounts, trades and settings. `desk.js`: the chart, ticket, live order and replay. `merge.js`: joins this device's changes with the cloud's. `sync.js`: the only file that knows table names. `migrate.js`: repairs saved data and reads older versions.
 - `src/components/`: one folder per page, plus `chart/` and `ui/`.
 - `api/yahoo.js`: Vercel function. `dev/yahoo-plugin.js` runs the same code in the Vite dev and preview servers.
+- `terms.html`, `privacy.html`, `404.html`: plain pages styled by `src/legal.js`. `dev/contact-plugin.js` fills in how to reach us.
+- `supabase/setup.sql`: the whole database set-up, safe to run again. Change tables or access rules there, never only in the dashboard.
 
 ## Rules that are easy to break
 
@@ -61,6 +63,14 @@ Single-page React 19 app built with Vite. Two tabs (`dashboard`, `practice`) kep
 - Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed. `rules` there belongs to a backtest page that has been removed. It is only carried along.
 - `sessions.shaded` says the saved session choices were made since shading went on by default. Without it they are turned on once (`withSessions`).
 
+**Strangers use this**
+- The browser key is public, so the row-level security in `supabase/setup.sql` is all that keeps people out of each other's data. A new table needs its own rule there.
+- `vercel.json` names every address the browser may talk to. `dev/headers-plugin.js` sends the same headers in the browser tests, so a new service fails there first.
+- `api/yahoo.js` is open to the internet. It answers only the chart requests the app makes, refuses unknown parameters because they would get past the cache, and never passes on Yahoo's own error text.
+- Google won't sign anyone in inside TikTok, Instagram and other apps' browsers (`inAppBrowser`), so email has to keep working there. Email links must also work when opened in a different browser from the one that asked for them, which rules out the PKCE flow.
+- Deleting an account goes through `delete_my_account()` in the database, then `forget()` clears this device. If the first fails, nothing is cleared.
+- If what we store or who we send it to changes, `privacy.html` has to say so.
+
 **lightweight-charts v5**
 - `addSeries(SeriesClass, options, paneIndex)`; custom drawing through `attachPrimitive` and `useMediaCoordinateSpace`.
 - Bars are given to the chart in Eastern wall-clock time so day breaks land correctly. Convert at the edge, in `Chart.jsx` only.
@@ -88,4 +98,4 @@ Daily loss $1,000. Max drawdown $2,000, trailing from the highest balance. Targe
 
 ## Deploy
 
-Vercel deploys `main` automatically. Needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+Vercel deploys `main` automatically. Needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. `VITE_SUPPORT_EMAIL` is optional.

@@ -63,7 +63,7 @@ const SAVE_TEXT = {
   error: 'Couldn’t save. Changes are kept here and will be retried.',
 }
 
-export default function Header({ tab, email, onSignOut, onManageAccounts }) {
+export default function Header({ tab, email, onSignOut, onManageAccounts, onProfile }) {
   const theme = useThemeChoice()
   const saveState = useStore((s) => s.saveState)
   const shortcuts = useShortcutsOn()
@@ -89,6 +89,7 @@ export default function Header({ tab, email, onSignOut, onManageAccounts }) {
               <div className="menu-check"><Check label="Single-key shortcuts" checked={shortcuts} onChange={setShortcuts} hint="B to buy, S to sell. In a replay, Space plays and the arrow keys step." /></div>
               <div className="menu-divider" />
               <button type="button" className="menu-item" onClick={() => { close(); window.dispatchEvent(new Event('open-palette')) }}>Search and commands</button>
+              <button type="button" className="menu-item" onClick={() => { close(); onProfile() }}>Your profile</button>
               <button type="button" className="menu-item" onClick={onSignOut}>Sign out</button>
             </>
           )}

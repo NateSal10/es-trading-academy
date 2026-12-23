@@ -181,8 +181,8 @@ b, strong { font-weight: 600; }
 .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; text-align: left; }
 .menu-item:hover, .menu-item[aria-selected='true'] { background: var(--fill); }
 .menu-item:is([aria-current='true'], [aria-checked='true'], [aria-pressed='true']) { background: var(--fill-2); }
-:root[data-theme='dark'] .menu-item:hover, :root[data-theme='dark'] .menu-item[aria-selected='true'] { background: var(--fill-2); }
-:root[data-theme='dark'] .menu-item:is([aria-current='true'], [aria-checked='true'], [aria-pressed='true']) { background: #42474a; }
+/* Dialogs and menus sit on a lighter ground in the dark, so what can be typed in or pressed steps up too. */
+:root[data-theme='dark'] :is(.modal, .popover, .palette) { --fill: #34383b; --fill-2: #42474a; --ink-2: #b3babc; }
 
 dialog { color: inherit; }
 .modal {

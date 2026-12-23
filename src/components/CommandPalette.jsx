@@ -26,7 +26,7 @@ export default function CommandPalette(props) {
   return open ? <Palette {...props} onClose={() => setOpen(false)} /> : null
 }
 
-function Palette({ goTo, onManageAccounts, onSignOut, onClose }) {
+function Palette({ goTo, onManageAccounts, onProfile, onSignOut, onClose }) {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const accounts = useStore((s) => s.accounts)
@@ -42,6 +42,7 @@ function Palette({ goTo, onManageAccounts, onSignOut, onClose }) {
     ...Object.entries(FUTURES).map(([symbol, f]) => ({ label: `${f.root}, ${f.name}`, kind: 'Chart', run: openSymbol(symbol) })),
     ...accounts.map((a) => ({ label: a.name, kind: 'Switch account', run: () => useStore.getState().selectAccount(a.id) })),
     { label: 'Manage accounts', kind: 'Action', run: onManageAccounts },
+    { label: 'Your profile', kind: 'Action', run: onProfile },
     { label: 'Light appearance', kind: 'Action', run: () => setTheme('light') },
     { label: 'Dark appearance', kind: 'Action', run: () => setTheme('dark') },
     { label: 'Sign out', kind: 'Action', run: onSignOut },

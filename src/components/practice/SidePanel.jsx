@@ -81,7 +81,7 @@ function Entry({ desk, summary, result, onReplay }) {
         </p>
         <div className="notice-actions">
           {limits.blown && <button type="button" className="btn btn-small" onClick={() => manageAccounts(account.id)}>Reset account</button>}
-          <button type="button" className="btn btn-small" onClick={() => useDesk.getState().acknowledge(account.id, today)}>Keep practising anyway</button>
+          <button type="button" className="btn btn-small" onClick={() => useDesk.getState().acknowledge(account.id, today)}>Keep practicing anyway</button>
         </div>
       </div>
     )

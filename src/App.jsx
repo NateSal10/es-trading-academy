@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { supabase } from './lib/supabase'
 import { goTo, manageAccounts, useTab } from './lib/hooks'
+import { markReturning } from './lib/browser'
 import useStore from './store'
 import useDesk from './store/desk'
 import { toast, useToasts } from './store/toast'
@@ -9,6 +10,7 @@ import Header from './components/Header'
 import CommandPalette from './components/CommandPalette'
 import TradeRunner from './components/TradeRunner'
 import AccountsDialog from './components/accounts/AccountsDialog'
+import ProfileDialog from './components/accounts/ProfileDialog'
 import Toasts from './components/ui/Toasts'
 import ErrorBoundary from './components/ErrorBoundary'
 
@@ -30,6 +32,7 @@ export default function App() {
     if (loading) return
     useToasts.getState().dropActions()
     if (userId) {
+      markReturning()
       useDesk.getState().claim(userId)
       useStore.getState().hydrate(userId)
     } else useStore.getState().release()
@@ -64,6 +67,7 @@ function Workspace({ auth, userId }) {
   const ready = useStore((s) => s.ready)
   const loadError = useStore((s) => s.loadError)
   const [managing, setManaging] = useState(null) // { reset } names an account to start over
+  const [profile, setProfile] = useState(false)
   const retry = () => useStore.getState().hydrate(userId)
 
   useEffect(() => {
@@ -82,7 +86,7 @@ function Workspace({ auth, userId }) {
   const signOut = () => leave(auth.signOut)
   return (
     <>
-      <Header tab={tab} email={auth.user.email} onSignOut={signOut} onManageAccounts={manageAccounts} />
+      <Header tab={tab} email={auth.user.email} onSignOut={signOut} onManageAccounts={manageAccounts} onProfile={() => setProfile(true)} />
       {loadError && (
         <div className="banner" role="alert">
           Your saved data can’t be reached. New trades are kept on this device and saved once it can.
@@ -96,8 +100,9 @@ function Workspace({ auth, userId }) {
         </Suspense>
       </ErrorBoundary>
       <TradeRunner />
-      <CommandPalette goTo={goTo} onManageAccounts={manageAccounts} onSignOut={signOut} />
+      <CommandPalette goTo={goTo} onManageAccounts={manageAccounts} onProfile={() => setProfile(true)} onSignOut={signOut} />
       {managing && <AccountsDialog reset={managing.reset} onClose={() => setManaging(null)} />}
+      {profile && <ProfileDialog user={auth.user} onDeleted={auth.signOut} onClose={() => setProfile(false)} />}
     </>
   )
 }

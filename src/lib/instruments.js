@@ -1,9 +1,10 @@
-// Contract specs. `point` is dollars per 1.00 of price, `tick` is the minimum price move.
+// Contract specs. `point` is dollars per 1.00 of price, `tick` is the minimum price move and `stop` is
+// where a new ticket's stop starts: about half a day's loss limit on one full-size contract.
 export const FUTURES = {
-  'ES=F':  { root: 'ES',  name: 'E-mini S&P 500',        point: 50, tick: 0.25, stop: 20, simBase: 6800 },
-  'MES=F': { root: 'MES', name: 'Micro E-mini S&P 500',  point: 5,  tick: 0.25, stop: 20, simBase: 6800 },
-  'NQ=F':  { root: 'NQ',  name: 'E-mini Nasdaq-100',     point: 20, tick: 0.25, stop: 80, simBase: 25000 },
-  'MNQ=F': { root: 'MNQ', name: 'Micro E-mini Nasdaq-100', point: 2, tick: 0.25, stop: 80, simBase: 25000 },
+  'ES=F':  { root: 'ES',  name: 'E-mini S&P 500',        point: 50, tick: 0.25, stop: 10, simBase: 6800 },
+  'MES=F': { root: 'MES', name: 'Micro E-mini S&P 500',  point: 5,  tick: 0.25, stop: 10, simBase: 6800 },
+  'NQ=F':  { root: 'NQ',  name: 'E-mini Nasdaq-100',     point: 20, tick: 0.25, stop: 30, simBase: 25000 },
+  'MNQ=F': { root: 'MNQ', name: 'Micro E-mini Nasdaq-100', point: 2, tick: 0.25, stop: 30, simBase: 25000 },
 }
 
 export const FUTURES_SYMBOLS = Object.keys(FUTURES)
