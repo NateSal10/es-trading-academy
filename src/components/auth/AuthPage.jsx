@@ -38,6 +38,9 @@ export default function AuthPage({ recovering, onRecovered }) {
     return () => window.removeEventListener('pageshow', back)
   }, [])
 
+  // The form goes away once an email is sent, and takes the focus with it.
+  useEffect(() => { if (sent) catchFocus(() => document.querySelector('.auth-form h2')) }, [sent])
+
   const home = window.location.origin
   const mail = {
     signup: () => supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: home } }),
@@ -83,7 +86,7 @@ export default function AuthPage({ recovering, onRecovered }) {
   const joining = mode === 'signin' || mode === 'signup'
   const form = (
     <section className="auth-form" aria-label={sent ? 'Check your email' : text.title}>
-      <h2>{sent ? 'Check your email' : text.title}</h2>
+      <h2 tabIndex={-1}>{sent ? 'Check your email' : text.title}</h2>
       <div role="status">{sent && <p>{sent.kind === 'signup' ? <>We’ve sent a link to <b>{email}</b>. Open it to finish signing up.</> : <>If <b>{email}</b> has an account, a reset link is on its way.</>}</p>}</div>
       {sent
         ? <Sent sent={sent} busy={busy} error={error} onResend={() => run(() => send(sent.kind))} onChange={() => { setSent(null); setError(null); focusForm() }} />
@@ -105,15 +108,13 @@ export default function AuthPage({ recovering, onRecovered }) {
                 </div>
               )}
               {mode !== 'forgot' && (
-                <div className="field">
-                  <div className="auth-label">
-                    <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
-                    <button type="button" className="link small" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
-                  </div>
+                <div className="field auth-password">
+                  <label htmlFor="password">{mode === 'recover' ? 'New password' : 'Password'}</label>
                   <input
                     id="password" className="input" type={visible ? 'text' : 'password'} required minLength={creating ? 8 : undefined} maxLength={72} autoCapitalize="none" spellCheck="false"
                     autoComplete={creating ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={creating ? 'password-hint' : undefined}
                   />
+                  <button type="button" className="link small" aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible((v) => !v)}>{visible ? 'Hide' : 'Show'}</button>
                   {creating && <span className="hint" id="password-hint">At least 8 characters.</span>}
                 </div>
               )}

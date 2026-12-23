@@ -244,6 +244,21 @@ test.describe('signed out', () => {
     await expect(auth(page).getByRole('status')).toContainText('a reset link is on its way')
   })
 
+  test('signing up works by keyboard alone', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    db.auth.signup = { json: { ...USER, identities: [] } }
+    await page.getByLabel('Email').focus()
+    await page.keyboard.type(USER.email)
+    await page.keyboard.press('Tab')
+    await expect(page.getByLabel('Password', { exact: true })).toBeFocused()
+    await page.keyboard.type('longenough')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Show password' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeFocused()
+  })
+
   test('an unconfirmed address can ask for its link again', async ({ desk, db, page }) => {
     await desk.open('dashboard')
     await toSignIn(page)
