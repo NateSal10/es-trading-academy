@@ -19,8 +19,8 @@ export default function ProfileDialog({ user, onDeleted, onClose }) {
           {providers.includes('email') ? <ChangePassword email={user.email} /> : <p className="quiet">You sign in with Google, so there’s no password here to change.</p>}
         </Disclosure>
         <Disclosure label="Download your data">
-          <p className="quiet">Every account, trade, drawing and setting, in one file.</p>
-          <div><button type="button" className="btn btn-small" onClick={() => download(user.email)}>Download</button></div>
+          <p className="quiet">Your sign-in details and every account, trade, drawing and setting, in one file.</p>
+          <div><button type="button" className="btn btn-small" onClick={() => download(user)}>Download</button></div>
         </Disclosure>
         <Disclosure label="Delete your account">
           <DeleteAccount email={user.email} onDeleted={onDeleted} />
@@ -79,9 +79,9 @@ function ChangePassword({ email }) {
   )
 }
 
-function download(email) {
+function download(user) {
   const { accounts, trades, drawings, watchlist, indicators, layers, sessions, magnet, openingBox } = useStore.getState()
-  const data = { exported: new Date().toISOString(), email, accounts, trades, drawings, settings: { watchlist, indicators, layers, sessions, magnet, openingBox } }
+  const data = { exported: new Date().toISOString(), email: user.email, signIn: { joined: user.created_at, with: user.app_metadata?.providers ?? [], details: user.user_metadata }, accounts, trades, drawings, settings: { watchlist, indicators, layers, sessions, magnet, openingBox } }
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
   const link = Object.assign(document.createElement('a'), { href: url, download: `tradeforge-${data.exported.slice(0, 10)}.json` })
   link.click()

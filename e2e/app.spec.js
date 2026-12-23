@@ -402,7 +402,7 @@ test.describe('your profile', () => {
     const chunks = []
     for await (const chunk of await file.createReadStream()) chunks.push(chunk)
     const data = JSON.parse(Buffer.concat(chunks))
-    expect(data).toMatchObject({ email: USER.email, trades: [{ id: 't1', pnl: 1000 }] })
+    expect(data).toMatchObject({ email: USER.email, signIn: { joined: USER.created_at }, trades: [{ id: 't1', pnl: 1000 }] })
     expect(data.accounts).toHaveLength(2)
   })
 
