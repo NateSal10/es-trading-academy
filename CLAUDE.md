@@ -59,6 +59,7 @@ Single-page React 19 app built with Vite. Two tabs (`dashboard`, `practice`) kep
 - `settled` remembers what was saved lately, so open tabs don't hand each other the same change for ever.
 - `savedAt` on a trade, not `date`, says whether it was made before or after a reset. Anything from before the reset is dropped on every merge, whatever the cloud's trades still say.
 - `legacy` holds what an earlier version left on this device. It counts as unsaved work, and the upgrade is worked out again on each try until it has been saved.
+- What is kept in the browser is still named `tradeforge-…`, after the product’s earlier name. Renaming it would lose people’s unsaved work.
 - `loading` must be false before treating someone as signed out, or their unsaved work is cleared.
 - Extra settings live under `user_settings.indicators.__workspace`, so no schema change was needed. `rules` there belongs to a backtest page that has been removed. It is only carried along.
 - `sessions.shaded` says the saved session choices were made since shading went on by default. Without it they are turned on once (`withSessions`).

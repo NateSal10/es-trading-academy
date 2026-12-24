@@ -69,7 +69,7 @@ export default function Header({ tab, email, onSignOut, onManageAccounts, onProf
   const shortcuts = useShortcutsOn()
   return (
     <header className="header">
-      <div className="brand"><Mark /><span>TradeForge</span></div>
+      <div className="brand"><Mark /><span>ShadowWick</span></div>
       <nav className="tabs" aria-label="Main">
         {TABS.map((t) => <a key={t.id} href={`#${t.id}`} aria-current={t.id === tab ? 'page' : undefined}>{t.label}</a>)}
       </nav>

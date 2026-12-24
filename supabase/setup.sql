@@ -1,4 +1,4 @@
--- TradeForge database. Paste the whole file into Supabase > SQL Editor and press Run.
+-- ShadowWick database. Paste the whole file into Supabase > SQL Editor and press Run.
 --
 -- Safe to run again at any time: it creates what is missing, replaces the access rules, and never
 -- removes anyone's data. It ends with a table of checks, and every row should say "ok".

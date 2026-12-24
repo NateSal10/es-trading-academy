@@ -304,7 +304,7 @@ test.describe('signed out', () => {
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading)
       expect(await page.content()).not.toContain('<!--contact-->')
     }
-    await page.getByRole('link', { name: 'Go to TradeForge' }).click()
+    await page.getByRole('link', { name: 'Go to ShadowWick' }).click()
     await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible()
   })
 
@@ -413,7 +413,7 @@ test.describe('your profile', () => {
     await expect(page.getByTestId('balance')).toHaveText('$51,000')
     const dialog = await open(page, 'Download your data')
     const [file] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download', exact: true }).click()])
-    expect(file.suggestedFilename()).toBe('tradeforge-2026-12-22.json')
+    expect(file.suggestedFilename()).toBe('shadowwick-2026-12-22.json')
     const chunks = []
     for await (const chunk of await file.createReadStream()) chunks.push(chunk)
     const data = JSON.parse(Buffer.concat(chunks))

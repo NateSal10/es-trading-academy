@@ -1,4 +1,4 @@
-# TradeForge
+# ShadowWick
 
 Practice index futures without risking money. Trade ES, NQ, MES and MNQ on live (delayed) charts or replay an earlier day, and keep to a prop account's loss limits.
 

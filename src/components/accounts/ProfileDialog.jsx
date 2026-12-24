@@ -83,7 +83,7 @@ function download(user) {
   const { accounts, trades, drawings, watchlist, indicators, layers, sessions, magnet, openingBox } = useStore.getState()
   const data = { exported: new Date().toISOString(), email: user.email, signIn: { joined: user.created_at, with: user.app_metadata?.providers ?? [], details: user.user_metadata }, accounts, trades, drawings, settings: { watchlist, indicators, layers, sessions, magnet, openingBox } }
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
-  const link = Object.assign(document.createElement('a'), { href: url, download: `tradeforge-${data.exported.slice(0, 10)}.json` })
+  const link = Object.assign(document.createElement('a'), { href: url, download: `shadowwick-${data.exported.slice(0, 10)}.json` })
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }

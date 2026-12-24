@@ -139,9 +139,9 @@ export default function AuthPage({ recovering, onRecovered }) {
 
   return (
     <div className="auth">
-      <header className="brand"><Mark size={24} /><span>TradeForge</span></header>
+      <header className="brand"><Mark size={24} /><span>ShadowWick</span></header>
       {mode === 'recover'
-        ? <main className="auth-alone"><h1 className="sr-only">TradeForge</h1>{form}</main>
+        ? <main className="auth-alone"><h1 className="sr-only">ShadowWick</h1>{form}</main>
         : (
           <main className="auth-main">
             <div className="auth-lead">
@@ -153,7 +153,7 @@ export default function AuthPage({ recovering, onRecovered }) {
           </main>
         )}
       <footer className="auth-foot small quiet">
-        <p>TradeForge is a simulator. It never places real trades, isn’t financial advice, and isn’t connected to any broker, exchange or prop firm.</p>
+        <p>ShadowWick is a simulator. It never places real trades, isn’t financial advice, and isn’t connected to any broker, exchange or prop firm.</p>
         <p><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></p>
       </footer>
     </div>
