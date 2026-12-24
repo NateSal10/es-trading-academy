@@ -4,7 +4,8 @@ export function explain(error, google = true) {
   const is = (code, pattern) => error?.code === code || pattern.test(message)
   const instead = google ? 'Continue with Google instead, or try again in an hour.' : 'Try again in an hour, or open this page in Safari or Chrome and continue with Google.'
   if (is('invalid_credentials', /invalid login credentials/i)) return 'That email and password don’t match.'
-  if (is('email_not_confirmed', /email not confirmed/i)) return 'Confirm your email first. The link is in your inbox.'
+  if (is('email_not_confirmed', /email not confirmed/i)) return 'Confirm your email first, with the code we sent you.'
+  if (is('otp_expired', /token has expired or is invalid/i)) return 'That code isn’t right, or it’s more than an hour old. Check it, or send a new one.'
   if (is('user_already_exists', /already registered/i)) return 'There’s already an account with that email. Try signing in.'
   if (is('same_password', /different from the old/i)) return 'Choose a password you haven’t used here before.'
   if (/known to be weak|pwned|leaked/i.test(message)) return 'That password has turned up in a data leak, so it’s easy to guess. Choose another.'

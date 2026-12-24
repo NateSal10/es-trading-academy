@@ -10,6 +10,7 @@
 .auth-form > [role='status']:empty { display: none; }
 .auth-form form { display: grid; gap: 16px; }
 .auth-form .input { height: 46px; font-size: 1rem; }
+.auth-form .auth-code { height: max(46px, 2rem); font-size: 1.25rem; letter-spacing: 0.16em; }
 .auth-form a { color: inherit; }
 .auth-or { text-align: center; margin: -4px 0 -8px; }
 .auth-links { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

@@ -220,28 +220,73 @@ test.describe('signed out', () => {
     await expect(page.getByTestId('balance')).toHaveText('$50,000')
   })
 
-  test('sign up and forgotten password say what happens next', async ({ desk, db, page }) => {
+  test('sign up with the code from the email', async ({ desk, db, page }) => {
     await desk.open('dashboard')
     let resent = 0
+    const sent = []
     db.auth.signup = { json: { ...USER, identities: [] } }
     db.auth.resend = () => { resent++; return { json: {} } }
-    db.auth.recover = { json: {} }
+    db.auth.verify = (request) => {
+      sent.push(request.postDataJSON())
+      return sent.at(-1).token === '482913' ? { json: session() } : { status: 403, json: { code: 'otp_expired', error_code: 'otp_expired', msg: 'Token has expired or is invalid' } }
+    }
     await page.getByLabel('Email').fill(USER.email)
     await page.getByLabel('Password', { exact: true }).fill('longenough')
     await page.getByRole('button', { name: 'Create account' }).click()
-    await expect(auth(page).getByRole('status')).toContainText('We’ve sent a link to trader@example.com')
-    const again = page.getByRole('button', { name: /^Send it again/ })
+    await expect(auth(page).getByRole('status')).toContainText('We’ve sent a code to trader@example.com')
+    const again = page.getByRole('button', { name: /^Send a new code/ })
     await expect(again).toBeDisabled()
     await page.clock.runFor(62000)
     await again.click()
     await expect.poll(() => resent).toBe(1)
     await expect(again).toBeDisabled()
+
+    // Changing your mind about the address goes back to the form, and stays there after a reload.
     await page.getByRole('button', { name: 'Use a different email' }).click()
     await expect(page.getByLabel('Email')).toHaveValue(USER.email)
+    await page.reload()
+    await page.getByLabel('Email').fill(USER.email)
+    await page.getByLabel('Password', { exact: true }).fill('longenough')
+    await page.getByRole('button', { name: 'Create account' }).click()
+
+    // Leaving for the email app can make this page start again.
+    await expect(page.getByLabel('Code')).toBeVisible()
+    await page.reload()
+    await expect(auth(page).getByRole('status')).toContainText('We’ve sent a code to trader@example.com')
+    const finish = page.getByRole('button', { name: 'Finish signing up' })
+    await page.getByLabel('Code').fill('4829')
+    await finish.click()
+    expect(sent).toEqual([]) // too short to be worth asking
+    await page.getByLabel('Code').fill('111111')
+    await finish.click()
+    await expect(auth(page).getByRole('alert')).toContainText('That code isn’t right')
+    await page.getByLabel('Code').fill(' 482 913 ')
+    await expect(page.getByLabel('Code')).toHaveValue('482913')
+    await finish.click()
+    await expect(page.getByTestId('balance')).toHaveText('$50,000')
+    expect(sent.at(-1)).toMatchObject({ email: USER.email, token: '482913', type: 'email' })
+    expect(await page.evaluate(() => localStorage.getItem('tradeforge-waiting'))).toBeNull()
+  })
+
+  test('a forgotten password takes a code, then a new password', async ({ desk, db, page }) => {
+    await desk.open('dashboard')
+    let asked = null
+    db.auth.recover = { json: {} }
+    db.auth.verify = (request) => { asked = request.postDataJSON(); return { json: session() } }
     await toSignIn(page)
     await page.getByRole('button', { name: 'Forgot password?' }).click()
-    await page.getByRole('button', { name: 'Send reset link' }).click()
-    await expect(auth(page).getByRole('status')).toContainText('a reset link is on its way')
+    await page.getByLabel('Email').fill(USER.email)
+    await page.getByRole('button', { name: 'Send code' }).click()
+    await expect(auth(page).getByRole('status')).toContainText('a code is on its way')
+    await page.getByLabel('Code').focus()
+    await page.keyboard.type('482913')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'New password' })).toBeFocused()
+    expect(asked).toMatchObject({ email: USER.email, token: '482913', type: 'recovery' })
+    await page.getByRole('textbox', { name: 'New password' }).fill('brand-new-one')
+    await page.getByRole('button', { name: 'Save password' }).click()
+    await expect(balance(page)).toBeVisible()
   })
 
   test('signing up works by keyboard alone', async ({ desk, db, page }) => {
@@ -259,17 +304,25 @@ test.describe('signed out', () => {
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeFocused()
   })
 
-  test('an unconfirmed address can ask for its link again', async ({ desk, db, page }) => {
+  test('an unconfirmed address can type its code in later', async ({ desk, db, page }) => {
     await desk.open('dashboard')
     await toSignIn(page)
     db.auth.token = { status: 400, json: { code: 'email_not_confirmed', error_code: 'email_not_confirmed', msg: 'Email not confirmed' } }
-    db.auth.resend = { json: {} }
+    let resent = 0
+    db.auth.resend = () => { resent++; return { json: {} } }
+    db.auth.verify = { json: session() }
     await page.getByLabel('Email').fill(USER.email)
     await page.getByLabel('Password', { exact: true }).fill('longenough')
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(auth(page).getByRole('alert')).toContainText('Confirm your email first')
-    await page.getByRole('button', { name: 'Send the link again' }).click()
+    await page.getByRole('button', { name: 'Enter the code' }).click()
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Send a new code' }).click()
+    await expect.poll(() => resent).toBe(1)
+    await page.getByLabel('Code').fill('482913')
+    await page.getByRole('button', { name: 'Finish signing up' }).click()
+    await expect(page.getByTestId('balance')).toHaveText('$50,000')
   })
 
   test('says so when no more email can be sent', async ({ desk, db, page }) => {
@@ -290,10 +343,14 @@ test.describe('signed out', () => {
       await page.getByRole('button', { name: 'Copy link' }).click()
       await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible()
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL(page.url()).origin)
-      db.auth.signup = { json: session() }
+      db.auth.signup = { json: { ...USER, identities: [] } }
+      db.auth.verify = { json: session() }
       await page.getByLabel('Email').fill(USER.email)
       await page.getByLabel('Password', { exact: true }).fill('longenough')
       await page.getByRole('button', { name: 'Create account' }).click()
+      await expect(page.getByLabel('Code')).toHaveAttribute('autocomplete', 'one-time-code')
+      await page.getByLabel('Code').fill('482913')
+      await page.getByRole('button', { name: 'Finish signing up' }).click()
       await expect(page.getByTestId('balance')).toHaveText('$50,000')
     })
   })

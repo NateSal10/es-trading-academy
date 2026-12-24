@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 const memory = new Map()
@@ -11,7 +12,7 @@ const { parseYahoo } = await import('../src/lib/feed/candles')
 const { etToUnix } = await import('../src/lib/time')
 const { withLatest } = await import('../src/lib/feed/live')
 const { default: proxy, tooMany, upstreamPath } = await import('../api/yahoo')
-const { inAppBrowser } = await import('../src/lib/browser')
+const { inAppBrowser, markReturning, savedWait, saveWait } = await import('../src/lib/browser')
 const { explain } = await import('../src/components/auth/explain')
 
 const prop = makeAccount({ id: 'default-prop', name: 'Prop', type: 'prop', startingBalance: 50000 })
@@ -294,5 +295,25 @@ describe('sign-up', () => {
     expect(explain({ status: 429, code: 'over_email_send_rate_limit', message: 'For security purposes, you can only request this after 41 seconds.' })).toContain('Wait a minute')
     expect(explain({ status: 400, code: 'email_address_not_authorized', message: 'Email address "a@b.c" cannot be used as it is not authorized' })).toContain('couldn’t send an email to that address')
     expect(explain({ status: 500, message: 'Error sending confirmation email' })).toContain('couldn’t send an email')
+  })
+  it('remembers who is waiting for a code, until it stops working or they are in', () => {
+    const wait = { kind: 'signup', email: 'a@b.c', at: Date.now() }
+    saveWait(wait)
+    expect(savedWait()).toEqual(wait)
+    markReturning()
+    expect(savedWait()).toBeNull()
+    saveWait({ ...wait, at: Date.now() - 3600001 })
+    expect(savedWait()).toBeNull()
+    expect(localStorage.getItem('tradeforge-waiting')).toBeNull() // an old address isn't kept
+    saveWait(null)
+    localStorage.setItem('tradeforge-waiting', 'not json')
+    expect(savedWait()).toBeNull()
+  })
+  it('emails a code and never a link, which Gmail would treat as spam', () => {
+    for (const name of ['sign-up', 'password']) {
+      const email = readFileSync(new URL(`../supabase/emails/${name}.html`, import.meta.url), 'utf8')
+      expect(email.match(/\{\{.*?\}\}/g), name).toEqual(['{{ .Token }}'])
+      expect(email, name).not.toMatch(/href|https?:|<img/i)
+    }
   })
 })

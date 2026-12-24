@@ -25,8 +25,8 @@ function readLinkError() {
   if (!params.has('error')) return null
   window.history.replaceState(null, '', window.location.pathname)
   return /expired|invalid/i.test(`${params.get('error_code')} ${params.get('error_description')}`)
-    ? 'That link has expired or was already used. Ask for a new one below.'
-    : params.get('error_description') || 'That link didn’t work. Ask for a new one below.'
+    ? 'That link has expired or was already used. Sign in below, or sign up again to get a code.'
+    : params.get('error_description') || 'That link didn’t work. Sign in below, or sign up again to get a code.'
 }
 
 // Without these the app can't sign anyone in. App.jsx checks for null and says so, because

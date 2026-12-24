@@ -40,7 +40,13 @@ Paste [`supabase/setup.sql`](supabase/setup.sql) into Supabase's SQL Editor and 
 
 Before letting the public in, also set these in Supabase:
 
-- **Authentication, Emails, SMTP**: your own email sender. The built-in one is for testing and only sends a couple of messages an hour, so most sign-ups would never get their link. Then raise **Authentication, Rate limits, Emails sent**.
+- **Authentication, Emails, SMTP**: your own email sender. The built-in one is for testing and only writes to people on your own Supabase team, so nobody else could sign up with an email address. A Gmail address with an app password works to begin with (`smtp.gmail.com`, port 587). Then raise **Authentication, Rate limits, Emails sent**.
+- **Authentication, Emails, Templates**: our own wording, which sends a code instead of a link. Gmail files Supabase's standard messages as spam, where links don't work.
+
+  | Template | Subject | Message |
+  | --- | --- | --- |
+  | Confirm sign up | `{{ .Token }} is your ShadowWick code` | [`supabase/emails/sign-up.html`](supabase/emails/sign-up.html) |
+  | Reset password | `{{ .Token }} is your ShadowWick password code` | [`supabase/emails/password.html`](supabase/emails/password.html) |
 - **Authentication, Sign in / Providers, Email**: a minimum password length of 8, and leaked password protection if your plan has it.
 - **Authentication, URL configuration**: the site's address as the Site URL.
 

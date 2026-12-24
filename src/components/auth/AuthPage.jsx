@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import '../../styles/auth.css'
 import { linkError, supabase } from '../../lib/supabase'
 import { catchFocus, useNow } from '../../lib/hooks'
-import { inAppBrowser, isReturning } from '../../lib/browser'
+import { inAppBrowser, isReturning, savedWait, saveWait } from '../../lib/browser'
 import { useTheme } from '../../lib/theme'
 import { Mark } from '../ui/Icon'
 import { explain } from './explain'
@@ -10,7 +10,7 @@ import { explain } from './explain'
 const TEXT = {
   signin: { title: 'Sign in', button: 'Sign in', busy: 'Signing in…' },
   signup: { title: 'Create your account', button: 'Create account', busy: 'Creating account…' },
-  forgot: { title: 'Reset your password', button: 'Send reset link', busy: 'Sending…' },
+  forgot: { title: 'Reset your password', button: 'Send code', busy: 'Sending…' },
   recover: { title: 'Choose a new password', button: 'Save password', busy: 'Saving…' },
 }
 
@@ -20,16 +20,18 @@ const RESEND = 60 // seconds before Supabase will send the same person another e
 export default function AuthPage({ recovering, onRecovered }) {
   const [chosen, setMode] = useState(() => (linkError || isReturning() ? 'signin' : 'signup'))
   const mode = recovering ? 'recover' : chosen
-  const [email, setEmail] = useState('')
+  const [sent, setSent] = useState(savedWait) // { kind, email, at } while there is a code to type in
+  const waiting = recovering ? null : sent
+  const [email, setEmail] = useState(sent?.email ?? '')
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(linkError)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  const [sent, setSent] = useState(null) // { kind, at } once an email is on its way
   const text = TEXT[mode]
   const focusForm = () => catchFocus(() => document.querySelector('.auth-form input'))
-  const go = (next) => { setMode(next); setError(null); setUnconfirmed(false); setSent(null); focusForm() }
+  const wait = (next) => { setSent(next); saveWait(next); setUnconfirmed(false) }
+  const go = (next) => { setMode(next); setError(null); wait(null); focusForm() }
 
   // Coming back from Google with the back button brings the page back as it was left, still busy.
   useEffect(() => {
@@ -38,8 +40,9 @@ export default function AuthPage({ recovering, onRecovered }) {
     return () => window.removeEventListener('pageshow', back)
   }, [])
 
-  // The form goes away once an email is sent, and takes the focus with it.
+  // The form goes away once an email is sent, and again once its code is typed in, and takes the focus with it.
   useEffect(() => { if (sent) catchFocus(() => document.querySelector('.auth-form h2')) }, [sent])
+  useEffect(() => { if (recovering) focusForm() }, [recovering])
 
   const home = window.location.origin
   const mail = {
@@ -49,7 +52,7 @@ export default function AuthPage({ recovering, onRecovered }) {
   const send = async (kind, action = mail[kind]) => {
     const result = await action()
     // No session means the address has to be confirmed first.
-    if (!result.error && !result.data?.session) { setUnconfirmed(false); setSent({ kind, at: Date.now() }) }
+    if (!result.error && !result.data?.session) wait({ kind, email, at: Date.now() })
     return result
   }
   const actions = {
@@ -84,12 +87,13 @@ export default function AuthPage({ recovering, onRecovered }) {
 
   const creating = mode === 'signup' || mode === 'recover'
   const joining = mode === 'signin' || mode === 'signup'
+  const check = (token) => run(() => supabase.auth.verifyOtp({ email, token, type: sent.kind === 'signup' ? 'email' : 'recovery' }))
   const form = (
-    <section className="auth-form" aria-label={sent ? 'Check your email' : text.title}>
-      <h2 tabIndex={-1}>{sent ? 'Check your email' : text.title}</h2>
-      <div role="status">{sent && <p>{sent.kind === 'signup' ? <>We’ve sent a link to <b>{email}</b>. Open it to finish signing up.</> : <>If <b>{email}</b> has an account, a reset link is on its way.</>}</p>}</div>
-      {sent
-        ? <Sent sent={sent} busy={busy} error={error} onResend={() => run(() => send(sent.kind))} onChange={() => { setSent(null); setError(null); focusForm() }} />
+    <section className="auth-form" aria-label={waiting ? 'Check your email' : text.title}>
+      <h2 tabIndex={-1}>{waiting ? 'Check your email' : text.title}</h2>
+      <div role="status">{waiting && <p>{waiting.kind === 'signup' ? <>We’ve sent a code to <b>{email}</b>. Type it in to finish signing up.</> : <>If <b>{email}</b> has an account, a code is on its way. Type it in to choose a new password.</>}</p>}</div>
+      {waiting
+        ? <Sent sent={waiting} busy={busy} error={error} onCode={check} onResend={() => run(() => send(sent.kind))} onChange={() => { wait(null); setError(null); focusForm() }} />
         : (
           <>
             {joining && (app
@@ -121,7 +125,7 @@ export default function AuthPage({ recovering, onRecovered }) {
               {error && (
                 <div className="notice" data-tone="down" role="alert">
                   <p>{error}</p>
-                  {unconfirmed && <button type="button" className="btn btn-small" disabled={busy} onClick={() => run(() => send('signup'))}>Send the link again</button>}
+                  {unconfirmed && <button type="button" className="btn btn-small" disabled={busy} onClick={() => { setError(null); wait({ kind: 'signup', email, at: 0 }) }}>Enter the code</button>}
                 </div>
               )}
               <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? text.busy : text.button}</button>
@@ -160,14 +164,28 @@ export default function AuthPage({ recovering, onRecovered }) {
   )
 }
 
-/** Waiting for an email: what to do if it doesn't turn up. */
-function Sent({ sent, busy, error, onResend, onChange }) {
+/** Waiting for the code in an email: somewhere to type it, and what to do if it doesn't turn up. */
+function Sent({ sent, busy, error, onCode, onResend, onChange }) {
+  const [code, setCode] = useState('')
+  const [checking, setChecking] = useState(false)
+  const joining = sent.kind === 'signup'
   const wait = Math.max(0, Math.ceil(RESEND - (useNow(1000) - sent.at / 1000)))
+  const submit = async (e) => { e.preventDefault(); setChecking(true); await onCode(code); setChecking(false) }
   return (
     <>
-      <p className="quiet">It can take a minute, and sometimes lands in spam.{sent.kind === 'signup' && ' If you already have an account, sign in instead.'}</p>
-      {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
-      <button type="button" className="btn btn-wide num" disabled={busy || wait > 0} onClick={onResend}>{wait > 0 ? `Send it again in ${Math.min(wait, RESEND)}s` : 'Send it again'}</button>
+      <form onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="code">Code</label>
+          <input
+            id="code" className="input num auth-code" inputMode="numeric" autoComplete="one-time-code" required pattern="\d{6,}" title="The number in the email, 6 digits or more"
+            value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 10))} aria-describedby="code-hint"
+          />
+          <span className="hint" id="code-hint">It can take a minute, and sometimes lands in spam.{joining && ' If you already have an account, sign in instead.'}</span>
+        </div>
+        {error && <p className="notice" data-tone="down" role="alert">{error}</p>}
+        <button className="btn btn-primary btn-wide" disabled={busy}>{checking ? 'Checking…' : joining ? 'Finish signing up' : 'Choose a new password'}</button>
+      </form>
+      <button type="button" className="btn btn-wide num" disabled={busy || wait > 0} onClick={() => { setCode(''); onResend() }}>{wait > 0 ? `Send a new code in ${Math.min(wait, RESEND)}s` : 'Send a new code'}</button>
       <button type="button" className="link auth-change" onClick={onChange}>Use a different email</button>
     </>
   )
