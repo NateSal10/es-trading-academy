@@ -41,7 +41,14 @@ export default function AuthPage({ recovering, onRecovered }) {
   }, [])
 
   // The form goes away once an email is sent, and again once its code is typed in, and takes the focus with it.
-  useEffect(() => { if (sent) catchFocus(() => document.querySelector('.auth-form h2')) }, [sent])
+  // On a phone it also leaves people below the line that says what to do next.
+  useEffect(() => {
+    if (!sent) return
+    const heading = document.querySelector('.auth-form h2')
+    const { top, bottom } = heading.getBoundingClientRect()
+    if (top < 0 || bottom > window.innerHeight) heading.scrollIntoView()
+    catchFocus(() => heading)
+  }, [sent])
   useEffect(() => { if (recovering) focusForm() }, [recovering])
 
   const home = window.location.origin

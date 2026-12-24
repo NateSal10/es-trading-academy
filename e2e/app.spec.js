@@ -335,7 +335,7 @@ test.describe('signed out', () => {
   })
 
   test.describe('inside TikTok', () => {
-    test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22B83 musical_ly_37.2.0 BytedanceWebview/d8a21c6', viewport: { width: 390, height: 664 }, permissions: ['clipboard-read', 'clipboard-write'] })
+    test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22B83 musical_ly_37.2.0 BytedanceWebview/d8a21c6', viewport: { width: 360, height: 560 }, permissions: ['clipboard-read', 'clipboard-write'] })
     test('Google isn’t offered, and email still works', async ({ desk, db, page }) => {
       await desk.open('dashboard')
       await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
@@ -347,7 +347,11 @@ test.describe('signed out', () => {
       db.auth.verify = { json: session() }
       await page.getByLabel('Email').fill(USER.email)
       await page.getByLabel('Password', { exact: true }).fill('longenough')
-      await page.getByRole('button', { name: 'Create account' }).click()
+      const create = page.getByRole('button', { name: 'Create account' })
+      await create.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - innerHeight / 2)) // where the keyboard leaves it
+      await create.click()
+      await expect(page.getByRole('heading', { name: 'Check your email' })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByLabel('Code')).toBeInViewport({ ratio: 1 })
       await expect(page.getByLabel('Code')).toHaveAttribute('autocomplete', 'one-time-code')
       await page.getByLabel('Code').fill('482913')
       await page.getByRole('button', { name: 'Finish signing up' }).click()
